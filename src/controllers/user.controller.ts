@@ -147,8 +147,14 @@ export const updateUserRoles = (req: AuthRequest, res: Response): void => {
         const currentRoles = targetRow.roles.split(',');
         const proposedRoles = newRoles.split(',');
 
+        const losingAdminRole = currentRoles.includes('Administrator') && !proposedRoles.includes('Administrator');
         const losingDriverRole = currentRoles.includes('Driver') && !proposedRoles.includes('Driver');
         const losingPassengerRole = currentRoles.includes('Passenger') && !proposedRoles.includes('Passenger');
+
+        if (Number(target_id) === req.user?.id && losingAdminRole) {
+            res.status(400).json({ error: 'Administrators cannot remove their own Administrator role' });
+            return;
+        }
 
         // if losing Driver role, verify no active/future rides exist
         const checkDriverStep = () => {

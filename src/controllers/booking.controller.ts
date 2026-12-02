@@ -185,7 +185,7 @@ export const respondToBooking = (req: AuthRequest, res: Response): void => {
             return;
         }
 
-        if (['finished', 'cancelled'].includes(row.ride_status)) {
+        if (['departed', 'finished', 'cancelled'].includes(row.ride_status)) {
             res.status(400).json({ 
                 error: `Cannot process bookings for a ${row.ride_status} ride` 
             });

@@ -485,6 +485,11 @@ export const updateRideStatus = (req: AuthRequest, res: Response): void => {
             return;
         }
 
+        if (status === 'cancelled' && currentStatus === 'departed') {
+            res.status(400).json({ error: 'Cannot cancel a ride that has already departed' });
+            return;
+        }
+
         // update
         const updateQuery = `UPDATE rides SET status = ? WHERE id = ?`;
 

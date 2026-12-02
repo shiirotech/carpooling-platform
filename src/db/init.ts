@@ -39,12 +39,16 @@ db.serialize(() => {
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             make TEXT NOT NULL,
             model TEXT NOT NULL,
-            plate_number TEXT UNIQUE NOT NULL,
+            plate_number TEXT NOT NULL,
             seats INTEGER NOT NULL,
             user_id INTEGER NOT NULL,
+            is_deleted INTEGER NOT NULL DEFAULT 0,
             FOREIGN KEY (user_id) REFERENCES users (id)
         )`
     );
+
+    // Enforce unique plate numbers only among active vehicles
+    db.run(`CREATE UNIQUE INDEX idx_vehicles_active_plate ON vehicles (plate_number) WHERE is_deleted = 0`);
 
     // 3. Create rides table
     db.run(`CREATE TABLE rides (

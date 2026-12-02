@@ -40,8 +40,8 @@ export const createRide = (req: AuthRequest, res: Response): void => {
         return;
     }
 
-    // Check vehicle ownership and capacity
-    const getVehicleQuery = `SELECT seats FROM vehicles WHERE id = ? AND user_id = ?`;
+    // Check vehicle ownership, active status and capacity
+    const getVehicleQuery = `SELECT seats FROM vehicles WHERE id = ? AND user_id = ? AND is_deleted = 0`;
 
     db.get(getVehicleQuery, [numVehicleId, driver_id], (err, vehicle: { seats: number }) => {
         if (err) {

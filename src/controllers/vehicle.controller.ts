@@ -31,7 +31,7 @@ export const createVehicle = (req: AuthRequest, res: Response): void => {
 export const readVehicles = (req: AuthRequest, res: Response): void => {
     const user_id = req.user?.id;
     
-    const query = `SELECT * FROM vehicles WHERE user_id = ?`;
+    const query = `SELECT id, make, model, plate_number, seats, user_id FROM vehicles WHERE user_id = ? AND is_deleted = 0`;
 
     db.all(query, [user_id], (err, rows: Vehicle[]) => {
         if (err) {
@@ -54,7 +54,7 @@ export const updateVehicle = (req: AuthRequest, res: Response): void => {
     }
 
     // fetch current vehicle data to check existing seat count
-    const getVehicleSeatsQuery = `SELECT seats FROM vehicles WHERE id = ? AND user_id = ?`;
+    const getVehicleSeatsQuery = `SELECT seats FROM vehicles WHERE id = ? AND user_id = ? AND is_deleted = 0`;
 
     db.get(getVehicleSeatsQuery, [vehicle_id, user_id], (err, vehicle: { seats: number }) => {
         if (err) {
@@ -136,7 +136,7 @@ export const updateVehicle = (req: AuthRequest, res: Response): void => {
 
             params.push(vehicle_id, user_id!);
 
-            const updateQuery = `UPDATE vehicles SET ${fields.join(', ')} WHERE id = ? AND user_id = ?`;
+            const updateQuery = `UPDATE vehicles SET ${fields.join(', ')} WHERE id = ? AND user_id = ? AND is_deleted = 0`;
 
             db.run(updateQuery, params, function (err) {
                 if (err) {
@@ -251,37 +251,52 @@ export const deleteVehicle = (req: AuthRequest, res: Response): void => {
     const vehicle_id = req.params.id;
     const user_id = req.user?.id;
 
-    // check if the vehicle is used in any future non-cancelled rides
-    const checkQuery = `
-        SELECT COUNT(*) as count FROM rides
-        WHERE vehicle_id = ? AND departure > datetime('now') AND status != 'cancelled'
-    `;
+    // verify vehicle exists, belongs to driver and is not already deleted
+    const getVehicleQuery = `SELECT id FROM vehicles WHERE id = ? AND user_id = ? AND is_deleted = 0`;
 
-    db.get(checkQuery, [vehicle_id], (err, row: { count: number }) => {
+    db.get(getVehicleQuery, [vehicle_id, user_id], (err, vehicle) => {
         if (err) {
-            res.status(500).json({ error: 'Database error during validation' });
+            res.status(500).json({ error: 'Database error while fetching vehicle' });
             return;
         }
 
-        if (row.count > 0) {
-            res.status(400).json({ error: 'Cannot delete a vehicle used in a future ride' });
+        if (!vehicle) {
+            res.status(404).json({ error: 'Vehicle not found or access denied' });
             return;
         }
 
-        // if safe, proceed to deleting
-        const deleteQuery = `DELETE FROM vehicles WHERE id = ? AND user_id = ?`;
-        db.run(deleteQuery, [vehicle_id, user_id], function(err) {
+        // check if the vehicle is used in any future non-cancelled rides
+        const checkQuery = `
+            SELECT COUNT(*) as count FROM rides
+            WHERE vehicle_id = ? AND departure > datetime('now') AND status != 'cancelled'
+        `;
+
+        db.get(checkQuery, [vehicle_id], (err, row: { count: number }) => {
             if (err) {
-                res.status(500).json({ error: 'Failed to delete vehicle' });
+                res.status(500).json({ error: 'Database error during validation' });
                 return;
             }
 
-            if (this.changes === 0) {
-                res.status(404).json({ error: 'Vehicle not found or access denied' });
+            if (row.count > 0) {
+                res.status(400).json({ error: 'Cannot delete a vehicle used in a future ride' });
                 return;
             }
 
-            res.status(200).json({ message: 'Vehicle deleted successfully' });
+            // if safe, soft-delete the vehicle so historical rides retain vehicle info
+            const deleteQuery = `UPDATE vehicles SET is_deleted = 1 WHERE id = ? AND user_id = ? AND is_deleted = 0`;
+            db.run(deleteQuery, [vehicle_id, user_id], function(err) {
+                if (err) {
+                    res.status(500).json({ error: 'Failed to delete vehicle' });
+                    return;
+                }
+
+                if (this.changes === 0) {
+                    res.status(404).json({ error: 'Vehicle not found or access denied' });
+                    return;
+                }
+
+                res.status(200).json({ message: 'Vehicle deleted successfully' });
+            });
         });
     });
 };

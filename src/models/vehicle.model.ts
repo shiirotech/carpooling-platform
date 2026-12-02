@@ -5,4 +5,5 @@ export interface Vehicle {
     plate_number: string;
     seats: number;
     user_id: number;
+    is_deleted?: number;
 }

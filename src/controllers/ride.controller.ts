@@ -179,7 +179,7 @@ export const searchRides = (req: Request, res: Response): void => {
 
     // Base WHERE clause: only future rides that are bookable or full
     let whereClause = `
-        WHERE r.departure > datetime('now') 
+        WHERE datetime(r.departure) > datetime('now') 
         AND r.status IN ('open', 'full')
     `;
     const filterParams: (string | number)[] = [];

@@ -268,7 +268,7 @@ export const deleteVehicle = (req: AuthRequest, res: Response): void => {
         // check if the vehicle is used in any future non-cancelled rides
         const checkQuery = `
             SELECT COUNT(*) as count FROM rides
-            WHERE vehicle_id = ? AND departure > datetime('now') AND status != 'cancelled'
+            WHERE vehicle_id = ? AND datetime(departure) > datetime('now') AND status != 'cancelled'
         `;
 
         db.get(checkQuery, [vehicle_id], (err, row: { count: number }) => {

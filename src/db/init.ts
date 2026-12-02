@@ -145,18 +145,26 @@ db.serialize(() => {
 
     console.log('Inserting demo rides...');
 
+    // Helper to generate ISO 8601 departure timestamps relative to the current date
+    const getRelativeDate = (daysOffset: number, hours: number): string => {
+        const date = new Date();
+        date.setUTCDate(date.getUTCDate() + daysOffset);
+        date.setUTCHours(hours, 0, 0, 0);
+        return date.toISOString();
+    };
+
     // 3. Insert rides (10 rides of every status)
     const rides = [
-        ['Warsaw', 'Lodz', '2026-10-20 08:00', 3, 50.0, 'open', 2, 1], // driver one, vehicle 1
-        ['Lodz', 'Warsaw', '2026-10-21 16:00', 3, 55.0, 'open', 2, 2], // driver one, vehicle 2
-        ['Krakow', 'Warsaw', '2026-10-22 09:00', 2, 120.0, 'full', 3, 3], // driver two, vehicle 3
-        ['Warsaw', 'Gdansk', '2026-10-10 07:00', 3, 100.0, 'finished', 4, 4], // driver/pass, vehicle 4
-        ['Poznan', 'Lodz', '2026-10-25 10:00', 3, 60.0, 'cancelled', 2, 2], // driver one, vehicle 2
-        ['Wroclaw', 'Warsaw', '2026-10-15 12:00', 2, 80.0, 'departed', 3, 3], // driver two, vehicle 3
-        ['Lodz', 'Krakow', '2026-10-26 08:00', 3, 90.0, 'open', 4, 4], // driver/pass, vehicle 4
-        ['Warsaw', 'Poznan', '2026-10-27 09:00', 3, 75.0, 'open', 2, 1], // driver one, vehicle 1
-        ['Gdansk', 'Warsaw', '2026-09-01 14:00', 2, 110.0, 'finished', 3, 3], // driver two, vehicle 3
-        ['Lodz', 'Wroclaw', '2026-09-15 08:00', 3, 65.0, 'finished', 4, 4] // driver/pass, vehicle 4
+        ['Warsaw', 'Lodz', getRelativeDate(2, 8), 3, 50.0, 'open', 2, 1], // driver one, vehicle 1
+        ['Lodz', 'Warsaw', getRelativeDate(3, 16), 3, 55.0, 'open', 2, 2], // driver one, vehicle 2
+        ['Krakow', 'Warsaw', getRelativeDate(4, 9), 2, 120.0, 'full', 3, 3], // driver two, vehicle 3
+        ['Warsaw', 'Gdansk', getRelativeDate(-5, 7), 3, 100.0, 'finished', 4, 4], // driver/pass, vehicle 4
+        ['Poznan', 'Lodz', getRelativeDate(7, 10), 3, 60.0, 'cancelled', 2, 2], // driver one, vehicle 2
+        ['Wroclaw', 'Warsaw', getRelativeDate(-1, 12), 2, 80.0, 'departed', 3, 3], // driver two, vehicle 3
+        ['Lodz', 'Krakow', getRelativeDate(8, 8), 3, 90.0, 'open', 4, 4], // driver/pass, vehicle 4
+        ['Warsaw', 'Poznan', getRelativeDate(9, 9), 3, 75.0, 'open', 2, 1], // driver one, vehicle 1
+        ['Gdansk', 'Warsaw', getRelativeDate(-30, 14), 2, 110.0, 'finished', 3, 3], // driver two, vehicle 3
+        ['Lodz', 'Wroclaw', getRelativeDate(-15, 8), 3, 65.0, 'finished', 4, 4] // driver/pass, vehicle 4
     ];
     const insertRide = db.prepare(`INSERT INTO rides (origin, destination, departure, seats_offered, price, status, driver_id, vehicle_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`);
     rides.forEach(r => insertRide.run(r));

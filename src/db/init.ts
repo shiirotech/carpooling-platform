@@ -87,6 +87,7 @@ db.serialize(() => {
             ride_id INTEGER NOT NULL,
             passenger_id INTEGER NOT NULL,
             driver_id INTEGER NOT NULL,
+            UNIQUE (ride_id, passenger_id),
             FOREIGN KEY (ride_id) REFERENCES rides (id),
             FOREIGN KEY (passenger_id) REFERENCES users (id),
             FOREIGN KEY (driver_id) REFERENCES users (id)

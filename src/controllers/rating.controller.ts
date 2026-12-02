@@ -81,43 +81,29 @@ export const createRating = (req: AuthRequest, res: Response): void => {
                 return;
             }
 
-            // 3. Enforce once-per-ride rating limit
-            const checkExistingRatingQuery = `
-                SELECT id FROM ratings 
-                WHERE ride_id = ? AND passenger_id = ?
+            // 3. Insert rating [UNIQUE(ride_id, passenger_id) enforces once-per-ride limit]
+            const insertRatingQuery = `
+                INSERT INTO ratings (value, comment, ride_id, passenger_id, driver_id)
+                VALUES (?, ?, ?, ?, ?)
             `;
 
-            db.get(checkExistingRatingQuery, [numRideId, passenger_id], (rErr, existingRating) => {
-                if (rErr) {
-                    res.status(500).json({ error: 'Database error while checking existing ratings' });
-                    return;
-                }
-
-                if (existingRating) {
-                    res.status(409).json({ error: 'You have already rated the driver for this ride' });
-                    return;
-                }
-
-                // 4. Insert rating
-                const insertRatingQuery = `
-                    INSERT INTO ratings (value, comment, ride_id, passenger_id, driver_id)
-                    VALUES (?, ?, ?, ?, ?)
-                `;
-
-                db.run(insertRatingQuery, [numValue, sanitizedComment, numRideId, passenger_id, ride.driver_id], function (insertErr) {
-                    if (insertErr) {
+            db.run(insertRatingQuery, [numValue, sanitizedComment, numRideId, passenger_id, ride.driver_id], function (insertErr) {
+                if (insertErr) {
+                    if (insertErr.message.includes('UNIQUE')) {
+                        res.status(409).json({ error: 'You have already rated the driver for this ride' });
+                    } else {
                         res.status(500).json({ error: 'Failed to submit rating' });
-                        return;
                     }
+                    return;
+                }
 
-                    res.status(201).json({
-                        message: 'Rating submitted successfully',
-                        rating_id: this.lastID,
-                        value: numValue,
-                        comment: sanitizedComment,
-                        ride_id: numRideId,
-                        driver_id: ride.driver_id
-                    });
+                res.status(201).json({
+                    message: 'Rating submitted successfully',
+                    rating_id: this.lastID,
+                    value: numValue,
+                    comment: sanitizedComment,
+                    ride_id: numRideId,
+                    driver_id: ride.driver_id
                 });
             });
         });

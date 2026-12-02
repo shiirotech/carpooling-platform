@@ -271,6 +271,108 @@ export const searchRides = (req: Request, res: Response): void => {
     });
 };
 
+export const readDriverRides = (req: AuthRequest, res: Response): void => {
+    const driver_id = req.user?.id;
+    const statusParam = req.query.status as string | undefined;
+
+    let statusFilter: string | undefined;
+    if (statusParam !== undefined && statusParam.trim() !== '') {
+        const trimmedStatus = statusParam.trim();
+        const allowedStatuses = ['open', 'full', 'departed', 'finished', 'cancelled'];
+        if (!allowedStatuses.includes(trimmedStatus)) {
+            res.status(400).json({
+                error: `Invalid status filter. Allowed values are: ${allowedStatuses.join(', ')}`
+            });
+            return;
+        }
+        statusFilter = trimmedStatus;
+    }
+
+    let ridesQuery = `
+        SELECT
+            r.id,
+            r.origin,
+            r.destination,
+            r.departure,
+            r.price,
+            r.seats_offered,
+            r.status,
+            r.vehicle_id,
+            v.make AS vehicle_make,
+            v.model AS vehicle_model,
+            v.plate_number AS vehicle_plate,
+            (r.seats_offered - (SELECT IFNULL(SUM(b.seats), 0) FROM bookings b WHERE b.ride_id = r.id AND b.status = 'accepted')) AS free_seats
+        FROM rides r
+        JOIN vehicles v ON r.vehicle_id = v.id
+        WHERE r.driver_id = ?
+    `;
+
+    const params: (string | number)[] = [driver_id!];
+
+    if (statusFilter) {
+        ridesQuery += ` AND r.status = ?`;
+        params.push(statusFilter);
+    }
+
+    ridesQuery += ` ORDER BY r.departure DESC`;
+
+    db.all(ridesQuery, params, (err, rides: any[]) => {
+        if (err) {
+            res.status(500).json({ error: 'Database error while retrieving driver rides' });
+            return;
+        }
+
+        if (rides.length === 0) {
+            res.status(200).json([]);
+            return;
+        }
+
+        let bookingsQuery = `
+            SELECT
+                b.id,
+                b.seats,
+                b.status,
+                b.created_at,
+                b.ride_id,
+                b.passenger_id,
+                u.name AS passenger_name,
+                u.email AS passenger_email
+            FROM bookings b
+            JOIN rides r ON b.ride_id = r.id
+            JOIN users u ON b.passenger_id = u.id
+            WHERE r.driver_id = ?
+        `;
+
+        if (statusFilter) {
+            bookingsQuery += ` AND r.status = ?`;
+        }
+
+        bookingsQuery += ` ORDER BY b.created_at DESC`;
+
+        db.all(bookingsQuery, params, (bErr, bookings: any[]) => {
+            if (bErr) {
+                res.status(500).json({ error: 'Database error while retrieving bookings for driver rides' });
+                return;
+            }
+
+            const bookingsByRideId: Record<number, any[]> = {};
+            for (const booking of bookings) {
+                if (!bookingsByRideId[booking.ride_id]) {
+                    bookingsByRideId[booking.ride_id] = [];
+                }
+                bookingsByRideId[booking.ride_id].push(booking);
+            }
+
+            const ridesWithBookings = rides.map((ride) => ({
+                ...ride,
+                bookings: bookingsByRideId[ride.id] || []
+            }));
+
+            res.status(200).json(ridesWithBookings);
+        });
+    });
+};
+
 export const readRideById = (req: Request, res: Response): void => {
     const ride_id = Number(req.params.id);
 

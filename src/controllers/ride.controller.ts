@@ -1,49 +1,22 @@
 import { Request, Response } from 'express';
 import { AuthRequest } from '../middleware/auth.middleware.js';
 import db from '../db/database.js';
+import {
+    CreateRideBody,
+    SearchRidesQuery,
+    ReadAllRidesQuery,
+    ReadDriverRidesQuery,
+    UpdateRideStatusBody
+} from '../schemas/ride.schema.js';
 
 export const createRide = (req: AuthRequest, res: Response): void => {
     const driver_id = req.user?.id;
-    const { vehicle_id, origin, destination, departure, price, seats_offered } = req.body;
-
-    if (!origin || !destination || !departure || vehicle_id === undefined || price === undefined || seats_offered === undefined) {
-        res.status(400).json({ 
-            error: 'All fields are required' 
-        });
-        return;
-    }
-
-    const numVehicleId = Number(vehicle_id);
-    const numPrice = Number(price);
-    const numSeatsOffered = Number(seats_offered);
-
-    if (!Number.isInteger(numVehicleId) || !Number.isInteger(numSeatsOffered) || isNaN(numPrice)) {
-        res.status(400).json({ error: 'Vehicle id and seats offered must be integers, price must be a number' });
-        return;
-    }
-
-    if (numPrice < 0 || numSeatsOffered <= 0) {
-        res.status(400).json({ error: 'Price cannot be negative and seats offered must be greater than 0' });
-        return;
-    }
-
-    // validate departure date
-    const departureDate = new Date(departure);
-    if (isNaN(departureDate.getTime())) {
-        res.status(400).json({ error: 'Invalid departure date format' });
-        return;
-    }
-    
-    // compare against the current time
-    if (departureDate <= new Date()) {
-        res.status(400).json({ error: 'Departure time must be in the future' });
-        return;
-    }
+    const { vehicle_id, origin, destination, departure, price, seats_offered } = req.body as CreateRideBody;
 
     // Check vehicle ownership, active status and capacity
     const getVehicleQuery = `SELECT seats FROM vehicles WHERE id = ? AND user_id = ? AND is_deleted = 0`;
 
-    db.get(getVehicleQuery, [numVehicleId, driver_id], (err, vehicle: { seats: number }) => {
+    db.get(getVehicleQuery, [vehicle_id, driver_id], (err, vehicle: { seats: number }) => {
         if (err) {
             res.status(500).json({ error: 'Database error while verifying vehicle' });
             return;
@@ -56,7 +29,7 @@ export const createRide = (req: AuthRequest, res: Response): void => {
 
         const maxPassengerSeats = vehicle.seats - 1;
 
-        if (numSeatsOffered > maxPassengerSeats) {
+        if (seats_offered > maxPassengerSeats) {
             res.status(400).json({ 
                 error: `Vehicle capacity exceeded. This vehicle can offer a maximum of ${maxPassengerSeats} passenger seat(s)` 
             });
@@ -71,7 +44,7 @@ export const createRide = (req: AuthRequest, res: Response): void => {
 
         db.run(
             insertRideQuery, 
-            [driver_id, numVehicleId, origin, destination, departureDate.toISOString(), numPrice, numSeatsOffered], 
+            [driver_id, vehicle_id, origin, destination, departure, price, seats_offered], 
             function (err) {
                 if (err) {
                     res.status(500).json({ error: 'Failed to publish the ride' });
@@ -102,94 +75,28 @@ export const createRide = (req: AuthRequest, res: Response): void => {
     });
 };
 
-export const searchRides = (req: Request, res: Response): void => {
-    const origin = req.query.origin as string | undefined;
-    const destination = req.query.destination as string | undefined;
-    const date = req.query.date as string | undefined;
-    const minSeatsParam = req.query.min_seats as string | undefined;
-    const minPriceParam = req.query.min_price as string | undefined;
-    const maxPriceParam = req.query.max_price as string | undefined;
-    const sortByParam = (req.query.sort_by as string | undefined) || 'departure';
-    const sortOrderParam = ((req.query.sort_order as string | undefined) || 'asc').toLowerCase();
-    const pageParam = req.query.page as string | undefined;
-    const limitParam = req.query.limit as string | undefined;
+export const searchRides = (_req: Request, res: Response): void => {
+    const {
+        origin,
+        destination,
+        date,
+        min_seats: minSeats,
+        min_price: minPrice,
+        max_price: maxPrice,
+        sort_by: sortBy,
+        sort_order: sortOrder,
+        page,
+        limit
+    } = res.locals.validated.query as SearchRidesQuery;
 
-    // Validate date filter if provided
-    if (date !== undefined && date.trim() !== '') {
-        const parsedDate = new Date(date);
-        if (isNaN(parsedDate.getTime())) {
-            res.status(400).json({ error: 'Invalid date format' });
-            return;
-        }
-    }
-
-    // Validate min_seats filter
-    let minSeats: number | undefined;
-    if (minSeatsParam !== undefined && minSeatsParam.trim() !== '') {
-        minSeats = Number(minSeatsParam);
-        if (!Number.isInteger(minSeats) || minSeats < 0) {
-            res.status(400).json({ error: 'Minimum seats must be a non-negative integer' });
-            return;
-        }
-    }
-
-    // Validate price range filters
-    let minPrice: number | undefined;
-    if (minPriceParam !== undefined && minPriceParam.trim() !== '') {
-        minPrice = Number(minPriceParam);
-        if (isNaN(minPrice) || minPrice < 0) {
-            res.status(400).json({ error: 'Minimum price must be a non-negative number' });
-            return;
-        }
-    }
-
-    let maxPrice: number | undefined;
-    if (maxPriceParam !== undefined && maxPriceParam.trim() !== '') {
-        maxPrice = Number(maxPriceParam);
-        if (isNaN(maxPrice) || maxPrice < 0) {
-            res.status(400).json({ error: 'Maximum price must be a non-negative number' });
-            return;
-        }
-    }
-
-    if (minPrice !== undefined && maxPrice !== undefined && minPrice > maxPrice) {
-        res.status(400).json({ error: 'Minimum price cannot be greater than maximum price' });
-        return;
-    }
-
-    // Validate sorting parameters (prevent SQL injection)
-    const allowedSortColumns: Record<string, string> = {
+    // Whitelist sorting columns (prevent SQL injection)
+    const allowedSortColumns: Record<SearchRidesQuery['sort_by'], string> = {
         departure: 'r.departure',
         price: 'r.price'
     };
 
-    if (!allowedSortColumns[sortByParam]) {
-        res.status(400).json({ error: "Invalid sorting value. Allowed values are: 'departure', 'price'" });
-        return;
-    }
-
-    if (sortOrderParam !== 'asc' && sortOrderParam !== 'desc') {
-        res.status(400).json({ error: "Invalid sorting order value. Allowed values are: 'asc', 'desc'" });
-        return;
-    }
-
-    const orderByColumn = allowedSortColumns[sortByParam];
-    const orderDirection = sortOrderParam === 'desc' ? 'DESC' : 'ASC';
-
-    // Validate pagination parameters
-    const page = pageParam !== undefined && pageParam.trim() !== '' ? Number(pageParam) : 1;
-    const limit = limitParam !== undefined && limitParam.trim() !== '' ? Number(limitParam) : 10;
-
-    if (!Number.isInteger(page) || page < 1) {
-        res.status(400).json({ error: 'Page must be a positive integer' });
-        return;
-    }
-
-    if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
-        res.status(400).json({ error: 'Limit must be an integer between 1 and 100' });
-        return;
-    }
-
+    const orderByColumn = allowedSortColumns[sortBy];
+    const orderDirection = sortOrder === 'desc' ? 'DESC' : 'ASC';
     const offset = (page - 1) * limit;
 
     // Base WHERE clause: only future rides that are bookable or full
@@ -199,21 +106,21 @@ export const searchRides = (req: Request, res: Response): void => {
     `;
     const filterParams: (string | number)[] = [];
 
-    if (origin && origin.trim() !== '') {
+    if (origin) {
         // using LIKE for case-insensitive, partial matching ("Warsaw" matches "Warsaw Central")
         whereClause += ` AND r.origin LIKE ?`;
-        filterParams.push(`%${origin.trim()}%`);
+        filterParams.push(`%${origin}%`);
     }
 
-    if (destination && destination.trim() !== '') {
+    if (destination) {
         whereClause += ` AND r.destination LIKE ?`;
-        filterParams.push(`%${destination.trim()}%`);
+        filterParams.push(`%${destination}%`);
     }
 
-    if (date && date.trim() !== '') {
+    if (date) {
         // use SQLite's date() function to ignore the time of day and match just the calendar date
         whereClause += ` AND date(r.departure) = date(?)`;
-        filterParams.push(date.trim());
+        filterParams.push(date);
     }
 
     if (minSeats !== undefined) {
@@ -287,49 +194,25 @@ export const searchRides = (req: Request, res: Response): void => {
 };
 
 // Administrator views all rides regardless of status or departure time (with optional filtering & pagination)
-export const readAllRides = (req: AuthRequest, res: Response): void => {
-    const statusParam = req.query.status as string | undefined;
-    const driverIdParam = req.query.driver_id as string | undefined;
-    const pageParam = req.query.page as string | undefined;
-    const limitParam = req.query.limit as string | undefined;
+export const readAllRides = (_req: AuthRequest, res: Response): void => {
+    const {
+        status,
+        driver_id: driverId,
+        page,
+        limit
+    } = res.locals.validated.query as ReadAllRidesQuery;
 
     let whereClause = `WHERE 1=1`;
     const filterParams: (string | number)[] = [];
 
-    if (statusParam !== undefined && statusParam.trim() !== '') {
-        const trimmedStatus = statusParam.trim();
-        const allowedStatuses = ['open', 'full', 'departed', 'finished', 'cancelled'];
-        if (!allowedStatuses.includes(trimmedStatus)) {
-            res.status(400).json({
-                error: `Invalid status filter. Allowed values are: ${allowedStatuses.join(', ')}`
-            });
-            return;
-        }
+    if (status) {
         whereClause += ` AND r.status = ?`;
-        filterParams.push(trimmedStatus);
+        filterParams.push(status);
     }
 
-    if (driverIdParam !== undefined && driverIdParam.trim() !== '') {
-        const numDriverId = Number(driverIdParam);
-        if (!Number.isInteger(numDriverId) || numDriverId <= 0) {
-            res.status(400).json({ error: 'driver_id must be a positive integer' });
-            return;
-        }
+    if (driverId !== undefined) {
         whereClause += ` AND r.driver_id = ?`;
-        filterParams.push(numDriverId);
-    }
-
-    const page = pageParam !== undefined && pageParam.trim() !== '' ? Number(pageParam) : 1;
-    const limit = limitParam !== undefined && limitParam.trim() !== '' ? Number(limitParam) : 20;
-
-    if (!Number.isInteger(page) || page < 1) {
-        res.status(400).json({ error: 'Page must be a positive integer' });
-        return;
-    }
-
-    if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
-        res.status(400).json({ error: 'Limit must be an integer between 1 and 100' });
-        return;
+        filterParams.push(driverId);
     }
 
     const offset = (page - 1) * limit;
@@ -391,20 +274,7 @@ export const readAllRides = (req: AuthRequest, res: Response): void => {
 
 export const readDriverRides = (req: AuthRequest, res: Response): void => {
     const driver_id = req.user?.id;
-    const statusParam = req.query.status as string | undefined;
-
-    let statusFilter: string | undefined;
-    if (statusParam !== undefined && statusParam.trim() !== '') {
-        const trimmedStatus = statusParam.trim();
-        const allowedStatuses = ['open', 'full', 'departed', 'finished', 'cancelled'];
-        if (!allowedStatuses.includes(trimmedStatus)) {
-            res.status(400).json({
-                error: `Invalid status filter. Allowed values are: ${allowedStatuses.join(', ')}`
-            });
-            return;
-        }
-        statusFilter = trimmedStatus;
-    }
+    const { status: statusFilter } = res.locals.validated.query as ReadDriverRidesQuery;
 
     let ridesQuery = `
         SELECT
@@ -491,13 +361,8 @@ export const readDriverRides = (req: AuthRequest, res: Response): void => {
     });
 };
 
-export const readRideById = (req: Request, res: Response): void => {
-    const ride_id = Number(req.params.id);
-
-    if (!Number.isInteger(ride_id) || ride_id <= 0) {
-        res.status(400).json({ error: 'Invalid ride ID format' });
-        return;
-    }
+export const readRideById = (_req: Request, res: Response): void => {
+    const { id: ride_id } = res.locals.validated.params as { id: number };
 
     const query = `
         SELECT 
@@ -537,26 +402,10 @@ export const readRideById = (req: Request, res: Response): void => {
 };
 
 export const updateRideStatus = (req: AuthRequest, res: Response): void => {
-    const ride_id = Number(req.params.id);
+    const { id: ride_id } = res.locals.validated.params as { id: number };
     const user_id = req.user?.id;
     const isAdmin = req.user?.roles === 'Administrator';
-    const { status } = req.body;
-
-    if (!Number.isInteger(ride_id) || ride_id <= 0) {
-        res.status(400).json({ error: 'Invalid ride ID format' });
-        return;
-    }
-
-    // Driver can manually transition to departed, finished or cancelled
-    // Administrator can cancel any ride
-    const allowedStatuses = ['departed', 'finished', 'cancelled'];
-    
-    if (!status || !allowedStatuses.includes(status)) {
-        res.status(400).json({ 
-            error: `Invalid status update. Allowed manual statuses are: ${allowedStatuses.join(', ')}` 
-        });
-        return;
-    }
+    const { status } = req.body as UpdateRideStatusBody;
 
     // Admins can only cancel rides (not depart or finish on behalf of drivers)
     if (isAdmin && status !== 'cancelled') {

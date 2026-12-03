@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 // Helper to treat empty or whitespace-only query string values as undefined
-const emptyStringToUndefined = (val: unknown) =>
+export const emptyStringToUndefined = (val: unknown) =>
     typeof val === 'string' && val.trim() === '' ? undefined : val;
 
 export const positiveIntFromString = (fieldName = 'ID') =>

@@ -4,6 +4,7 @@ import jwt from 'jsonwebtoken';
 import dotenv from 'dotenv';
 import db from '../db/database.js';
 import { User, SafeUser } from '../models/user.model.js';
+import { AuthRequest } from '../middleware/auth.middleware.js';
 
 dotenv.config();
 
@@ -90,5 +91,36 @@ export const login = (req: Request, res: Response): void => {
         };
 
         res.status(200).json({ message: 'Login successful', token, user: userLogged });
+    });
+};
+
+export const logout = (req: AuthRequest, res: Response): void => {
+    const token = req.token;
+    const expiresAt = req.tokenExp;
+
+    if (!token || !expiresAt) {
+        res.status(400).json({ error: 'Invalid token' });
+        return;
+    }
+
+    const insertQuery = `INSERT OR IGNORE INTO revoked_tokens (token, expires_at) VALUES (?, ?)`;
+
+    db.run(insertQuery, [token, expiresAt], (err) => {
+        if (err) {
+            res.status(500).json({ error: 'Failed to revoke token' });
+            return;
+        }
+
+        // Clean up already-expired tokens from the blocklist
+        const nowInSeconds = Math.floor(Date.now() / 1000);
+        const cleanupQuery = `DELETE FROM revoked_tokens WHERE expires_at <= ?`;
+
+        db.run(cleanupQuery, [nowInSeconds], (cleanupErr) => {
+            if (cleanupErr) {
+                console.error('Failed to clean up expired revoked tokens:', cleanupErr.message);
+            }
+
+            res.status(200).json({ message: 'Logout successful' });
+        });
     });
 };

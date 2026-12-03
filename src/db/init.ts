@@ -17,6 +17,7 @@ db.serialize(() => {
     db.run('PRAGMA foreign_keys = ON');
 
     // This is initialization script, so I am deleting the tables if exist to ensure db is clean
+    db.run(`DROP TABLE IF EXISTS revoked_tokens`);
     db.run(`DROP TABLE IF EXISTS audit_logs`);
     db.run(`DROP TABLE IF EXISTS ratings`);
     db.run(`DROP TABLE IF EXISTS bookings`);
@@ -104,6 +105,13 @@ db.serialize(() => {
             created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
             changed_by_id INTEGER NOT NULL,
             FOREIGN KEY (changed_by_id) REFERENCES users (id)
+        )`
+    );
+
+    // 7. Create revoked tokens blocklist table (for server-side JWT logout)
+    db.run(`CREATE TABLE revoked_tokens (
+            token TEXT PRIMARY KEY,
+            expires_at INTEGER NOT NULL
         )`
     );
 

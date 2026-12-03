@@ -1,6 +1,7 @@
 import { Request, Response, NextFunction } from 'express';
 import jwt from 'jsonwebtoken';
 import dotenv from 'dotenv';
+import db from '../db/database.js';
 
 dotenv.config();
 
@@ -15,6 +16,8 @@ export interface AuthRequest extends Request {
         id: number;
         roles: string;
     };
+    token?: string;
+    tokenExp?: number;
 }
 
 export const authenticateToken = (req: AuthRequest, res: Response, next: NextFunction): void => {
@@ -32,9 +35,27 @@ export const authenticateToken = (req: AuthRequest, res: Response, next: NextFun
             return;
         }
 
-        req.user = decoded as { id: number; roles: string };
+        const payload = decoded as { id: number; roles: string; exp?: number };
 
-        next();
+        // Check if token has been revoked via logout
+        const checkRevokedQuery = `SELECT 1 FROM revoked_tokens WHERE token = ?`;
+        db.get(checkRevokedQuery, [token], (dbErr, row) => {
+            if (dbErr) {
+                res.status(500).json({ error: 'Database error while verifying token' });
+                return;
+            }
+
+            if (row) {
+                res.status(401).json({ error: 'Token has been revoked. Please log in again' });
+                return;
+            }
+
+            req.user = { id: payload.id, roles: payload.roles };
+            req.token = token;
+            req.tokenExp = payload.exp;
+
+            next();
+        });
     });
 };
 

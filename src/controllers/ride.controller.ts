@@ -271,6 +271,109 @@ export const searchRides = (req: Request, res: Response): void => {
     });
 };
 
+// Administrator views all rides regardless of status or departure time (with optional filtering & pagination)
+export const readAllRides = (req: AuthRequest, res: Response): void => {
+    const statusParam = req.query.status as string | undefined;
+    const driverIdParam = req.query.driver_id as string | undefined;
+    const pageParam = req.query.page as string | undefined;
+    const limitParam = req.query.limit as string | undefined;
+
+    let whereClause = `WHERE 1=1`;
+    const filterParams: (string | number)[] = [];
+
+    if (statusParam !== undefined && statusParam.trim() !== '') {
+        const trimmedStatus = statusParam.trim();
+        const allowedStatuses = ['open', 'full', 'departed', 'finished', 'cancelled'];
+        if (!allowedStatuses.includes(trimmedStatus)) {
+            res.status(400).json({
+                error: `Invalid status filter. Allowed values are: ${allowedStatuses.join(', ')}`
+            });
+            return;
+        }
+        whereClause += ` AND r.status = ?`;
+        filterParams.push(trimmedStatus);
+    }
+
+    if (driverIdParam !== undefined && driverIdParam.trim() !== '') {
+        const numDriverId = Number(driverIdParam);
+        if (!Number.isInteger(numDriverId) || numDriverId <= 0) {
+            res.status(400).json({ error: 'driver_id must be a positive integer' });
+            return;
+        }
+        whereClause += ` AND r.driver_id = ?`;
+        filterParams.push(numDriverId);
+    }
+
+    const page = pageParam !== undefined && pageParam.trim() !== '' ? Number(pageParam) : 1;
+    const limit = limitParam !== undefined && limitParam.trim() !== '' ? Number(limitParam) : 20;
+
+    if (!Number.isInteger(page) || page < 1) {
+        res.status(400).json({ error: 'Page must be a positive integer' });
+        return;
+    }
+
+    if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
+        res.status(400).json({ error: 'Limit must be an integer between 1 and 100' });
+        return;
+    }
+
+    const offset = (page - 1) * limit;
+
+    const countQuery = `SELECT COUNT(*) AS total FROM rides r ${whereClause}`;
+
+    db.get(countQuery, filterParams, (countErr, countRow: { total: number }) => {
+        if (countErr) {
+            res.status(500).json({ error: 'Database error while counting rides' });
+            return;
+        }
+
+        const total = countRow ? countRow.total : 0;
+        const totalPages = Math.ceil(total / limit);
+
+        const dataQuery = `
+            SELECT
+                r.id,
+                r.origin,
+                r.destination,
+                r.departure,
+                r.price,
+                r.seats_offered,
+                r.status,
+                r.driver_id,
+                u.name AS driver_name,
+                u.email AS driver_email,
+                r.vehicle_id,
+                v.make AS vehicle_make,
+                v.model AS vehicle_model,
+                v.plate_number AS vehicle_plate,
+                (r.seats_offered - (SELECT IFNULL(SUM(b.seats), 0) FROM bookings b WHERE b.ride_id = r.id AND b.status = 'accepted')) AS free_seats
+            FROM rides r
+            JOIN users u ON r.driver_id = u.id
+            JOIN vehicles v ON r.vehicle_id = v.id
+            ${whereClause}
+            ORDER BY r.departure DESC
+            LIMIT ? OFFSET ?
+        `;
+
+        db.all(dataQuery, [...filterParams, limit, offset], (err, rides: any[]) => {
+            if (err) {
+                res.status(500).json({ error: 'Database error while retrieving rides' });
+                return;
+            }
+
+            res.status(200).json({
+                data: rides,
+                pagination: {
+                    total,
+                    page,
+                    limit,
+                    totalPages
+                }
+            });
+        });
+    });
+};
+
 export const readDriverRides = (req: AuthRequest, res: Response): void => {
     const driver_id = req.user?.id;
     const statusParam = req.query.status as string | undefined;

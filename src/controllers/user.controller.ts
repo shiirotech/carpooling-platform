@@ -3,6 +3,11 @@ import bcrypt from 'bcrypt';
 import { AuthRequest } from '../middleware/auth.middleware.js';
 import db from '../db/database.js';
 import { SafeUser } from '../models/user.model.js';
+import {
+    UpdateProfileBody,
+    ChangePasswordBody,
+    UpdateUserRolesBody
+} from '../schemas/user.schema.js';
 
 export const readProfile = (req: AuthRequest, res: Response): void => {
     const user_id = req.user?.id;
@@ -26,22 +31,17 @@ export const readProfile = (req: AuthRequest, res: Response): void => {
 
 export const updateProfile = (req: AuthRequest, res: Response): void => {
     const user_id = req.user?.id;
-    const { name, email } = req.body;
-    
-    if (!name && !email) {
-        res.status(400).json({ error: 'Provide at least a name or email to update' });
-        return;
-    }
+    const { name, email } = req.body as UpdateProfileBody;
 
     const fields: string[] = [];
     const params: (string | number)[] = [];
 
-    if (name) {
+    if (name !== undefined) {
         fields.push('name = ?');
         params.push(name);
     }
 
-    if (email) {
+    if (email !== undefined) {
         fields.push('email = ?');
         params.push(email);
     }
@@ -66,12 +66,7 @@ export const updateProfile = (req: AuthRequest, res: Response): void => {
 
 export const changePassword = (req: AuthRequest, res: Response): void => {
     const user_id = req.user?.id;
-    const { oldPassword, newPassword } = req.body;
-
-    if (!oldPassword || !newPassword) {
-        res.status(400).json({ error: 'Both old and new passwords are required' });
-        return;
-    }
+    const { oldPassword, newPassword } = req.body as ChangePasswordBody;
 
     const query = `SELECT password_hash FROM users WHERE id = ?`;
 
@@ -123,13 +118,8 @@ export const readAllUsers = (_req: AuthRequest, res: Response): void => {
 
 // admin
 export const updateUserRoles = (req: AuthRequest, res: Response): void => {
-    const target_id = req.params.id;
-    const { roles: newRoles } = req.body;
-
-    if (!newRoles) {
-        res.status(400).json({ error: 'New roles must be provided' });
-        return;
-    }
+    const { id: target_id } = res.locals.validated.params as { id: number };
+    const { roles: newRoles } = req.body as UpdateUserRolesBody;
 
     // fetch user's current roles
     const getUserQuery = `SELECT roles FROM users WHERE id = ?`;
@@ -151,7 +141,7 @@ export const updateUserRoles = (req: AuthRequest, res: Response): void => {
         const losingDriverRole = currentRoles.includes('Driver') && !proposedRoles.includes('Driver');
         const losingPassengerRole = currentRoles.includes('Passenger') && !proposedRoles.includes('Passenger');
 
-        if (Number(target_id) === req.user?.id && losingAdminRole) {
+        if (target_id === req.user?.id && losingAdminRole) {
             res.status(400).json({ error: 'Administrators cannot remove their own Administrator role' });
             return;
         }

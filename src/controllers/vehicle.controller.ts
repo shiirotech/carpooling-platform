@@ -2,15 +2,11 @@ import { Response } from 'express';
 import { AuthRequest } from '../middleware/auth.middleware.js';
 import db from '../db/database.js';
 import { Vehicle } from '../models/vehicle.model.js';
+import { CreateVehicleBody, UpdateVehicleBody } from '../schemas/vehicle.schema.js';
 
 export const createVehicle = (req: AuthRequest, res: Response): void => {
-    const { make, model, plate_number, seats } = req.body;
+    const { make, model, plate_number, seats } = req.body as CreateVehicleBody;
     const user_id = req.user?.id;
-
-    if (!make || !model || !plate_number || !seats) {
-        res.status(400).json({ error: 'All vehicle fields are required' });
-        return;
-    }
 
     const query = `INSERT INTO vehicles (make, model, plate_number, seats, user_id) VALUES (?, ?, ?, ?, ?)`;
 
@@ -44,14 +40,9 @@ export const readVehicles = (req: AuthRequest, res: Response): void => {
 };
 
 export const updateVehicle = (req: AuthRequest, res: Response): void => {
-    const vehicle_id = Number(req.params.id);
+    const { id: vehicle_id } = res.locals.validated.params as { id: number };
     const user_id = req.user?.id;
-    const { make, model, plate_number, seats } = req.body;
-
-    if (!make && !model && plate_number === undefined && seats === undefined) {
-        res.status(400).json({ error: 'Provide at least one field to update' });
-        return;
-    }
+    const { make, model, plate_number, seats } = req.body as UpdateVehicleBody;
 
     // fetch current vehicle data to check existing seat count
     const getVehicleSeatsQuery = `SELECT seats FROM vehicles WHERE id = ? AND user_id = ? AND is_deleted = 0`;
@@ -68,12 +59,7 @@ export const updateVehicle = (req: AuthRequest, res: Response): void => {
         }
 
         const oldSeats = vehicle.seats;
-        const newSeats = seats !== undefined ? Number(seats) : oldSeats;
-
-        if (!Number.isInteger(newSeats) || newSeats <= 0) {
-            res.status(400).json({ error: 'Vehicle must have a valid number of seats greater than 0' });
-            return;
-        }
+        const newSeats = seats ?? oldSeats;
 
         // we need to check the new number of seats and perform some business logic
         if (newSeats !== oldSeats) {
@@ -114,12 +100,12 @@ export const updateVehicle = (req: AuthRequest, res: Response): void => {
             const fields: string[] = [];
             const params: (string | number)[] = [];
 
-            if (make) {
+            if (make !== undefined) {
                 fields.push('make = ?');
                 params.push(make);
             }
 
-            if (model) {
+            if (model !== undefined) {
                 fields.push('model = ?');
                 params.push(model);
             }
@@ -248,7 +234,7 @@ export const updateVehicle = (req: AuthRequest, res: Response): void => {
 };
 
 export const deleteVehicle = (req: AuthRequest, res: Response): void => {
-    const vehicle_id = req.params.id;
+    const { id: vehicle_id } = res.locals.validated.params as { id: number };
     const user_id = req.user?.id;
 
     // verify vehicle exists, belongs to driver and is not already deleted

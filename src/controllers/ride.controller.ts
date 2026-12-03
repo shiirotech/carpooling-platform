@@ -78,9 +78,24 @@ export const createRide = (req: AuthRequest, res: Response): void => {
                     return;
                 }
 
-                res.status(201).json({ 
-                    message: 'Ride published successfully', 
-                    ride_id: this.lastID 
+                const rideId = this.lastID;
+
+                // log
+                const auditQuery = `
+                    INSERT INTO audit_logs (entity_type, entity_id, old_status, new_status, changed_by_id)
+                    VALUES ('Ride', ?, NULL, 'open', ?)
+                `;
+
+                db.run(auditQuery, [rideId, driver_id], (auditErr) => {
+                    if (auditErr) {
+                        res.status(500).json({ error: 'Ride published, but failed to write audit log' });
+                        return;
+                    }
+
+                    res.status(201).json({ 
+                        message: 'Ride published successfully', 
+                        ride_id: rideId 
+                    });
                 });
             }
         );

@@ -211,6 +211,8 @@ db.serialize(() => {
 
     // 6. Insert audit logs
     const audits = [
+        ['Ride', 1, null, 'open', 2],            // driver 1 published ride 1
+        ['Booking', 1, null, 'pending', 5],      // passenger 1 requested booking 1
         ['Ride', 5, 'open', 'cancelled', 2],     // driver 1 cancelled ride 5
         ['Booking', 2, 'pending', 'accepted', 3] // driver 2 accepted booking 2
     ];

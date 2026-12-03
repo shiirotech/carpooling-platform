@@ -108,12 +108,27 @@ export const createBooking = (req: AuthRequest, res: Response): void => {
                         return;
                     }
 
-                    res.status(201).json({ 
-                        message: 'Booking request submitted successfully', 
-                        booking_id: this.lastID,
-                        status: 'pending',
-                        seats: numSeats,
-                        ride_id: numRideId
+                    const bookingId = this.lastID;
+
+                    // log
+                    const auditQuery = `
+                        INSERT INTO audit_logs (entity_type, entity_id, old_status, new_status, changed_by_id)
+                        VALUES ('Booking', ?, NULL, 'pending', ?)
+                    `;
+
+                    db.run(auditQuery, [bookingId, passenger_id], (auditErr) => {
+                        if (auditErr) {
+                            res.status(500).json({ error: 'Booking created, but failed to write audit log' });
+                            return;
+                        }
+
+                        res.status(201).json({ 
+                            message: 'Booking request submitted successfully', 
+                            booking_id: bookingId,
+                            status: 'pending',
+                            seats: numSeats,
+                            ride_id: numRideId
+                        });
                     });
                 });
             });

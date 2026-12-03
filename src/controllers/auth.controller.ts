@@ -5,6 +5,7 @@ import dotenv from 'dotenv';
 import db from '../db/database.js';
 import { User, SafeUser } from '../models/user.model.js';
 import { AuthRequest } from '../middleware/auth.middleware.js';
+import { RegisterBody, LoginBody } from '../schemas/auth.schema.js';
 
 dotenv.config();
 
@@ -14,21 +15,13 @@ if (!JWT_SECRET) {
 }
 
 export const register = (req: Request, res: Response): void => {
-    const { name, email, password, roles } = req.body;
+    const { name, email, password, roles } = req.body as RegisterBody;
 
-    if (!name || !email || !password) {
-        res.status(400).json({ error: 'Provide name, email and password' });
-        return;
-    }
-
-    // default role will be Passenger
-    const allowedRoles = ['Passenger', 'Driver', 'Driver,Passenger'];
-    const userRole = roles && allowedRoles.includes(roles) ? roles : 'Passenger';
     const password_hash = bcrypt.hashSync(password, 10);
 
     const query = `INSERT INTO users (name, email, password_hash, roles) VALUES (?, ?, ?, ?)`;
 
-    db.run(query, [name, email, password_hash, userRole], function(err) {
+    db.run(query, [name, email, password_hash, roles], function(err) {
         if (err) {
             if (err.message.includes('UNIQUE')) {
                 res.status(409).json({ error: 'Email is already in use' });
@@ -42,7 +35,7 @@ export const register = (req: Request, res: Response): void => {
             id: this.lastID,
             name,
             email,
-            roles: userRole
+            roles
         };
 
         res.status(201).json({ message: 'User registered successfully', user: newUser });
@@ -50,12 +43,7 @@ export const register = (req: Request, res: Response): void => {
 };
 
 export const login = (req: Request, res: Response): void => {
-    const { email, password } = req.body;
-
-    if (!email || !password) {
-        res.status(400).json({ error: 'Email and password are required' });
-        return;
-    }
+    const { email, password } = req.body as LoginBody;
 
     const query = `SELECT * FROM users WHERE email = ?`;
 

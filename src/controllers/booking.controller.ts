@@ -1,6 +1,7 @@
 import { Response } from 'express';
 import { AuthRequest } from '../middleware/auth.middleware.js';
 import db from '../db/database.js';
+import { CreateBookingBody, RespondToBookingBody } from '../schemas/booking.schema.js';
 
 /*
  * Passenger creates a booking request for an open ride.
@@ -8,20 +9,7 @@ import db from '../db/database.js';
  */
 export const createBooking = (req: AuthRequest, res: Response): void => {
     const passenger_id = req.user?.id;
-    const { ride_id, seats } = req.body;
-
-    if (ride_id === undefined || seats === undefined) {
-        res.status(400).json({ error: 'Ride ID and seats are required' });
-        return;
-    }
-
-    const numRideId = Number(ride_id);
-    const numSeats = Number(seats);
-
-    if (!Number.isInteger(numRideId) || numRideId <= 0 || !Number.isInteger(numSeats) || numSeats <= 0) {
-        res.status(400).json({ error: 'Ride ID and seats must be positive integers' });
-        return;
-    }
+    const { ride_id, seats } = req.body as CreateBookingBody;
 
     // 1. Fetch ride details to verify availability, ownership and departure time
     const getRideQuery = `
@@ -30,7 +18,7 @@ export const createBooking = (req: AuthRequest, res: Response): void => {
         WHERE id = ?
     `;
 
-    db.get(getRideQuery, [numRideId], (err, ride: { id: number; driver_id: number; seats_offered: number; status: string; departure: string }) => {
+    db.get(getRideQuery, [ride_id], (err, ride: { id: number; driver_id: number; seats_offered: number; status: string; departure: string }) => {
         if (err) {
             res.status(500).json({ error: 'Database error while checking ride' });
             return;
@@ -63,7 +51,7 @@ export const createBooking = (req: AuthRequest, res: Response): void => {
             WHERE ride_id = ? AND passenger_id = ? AND status IN ('pending', 'accepted')
         `;
 
-        db.get(checkExistingQuery, [numRideId, passenger_id], (err, existingBooking) => {
+        db.get(checkExistingQuery, [ride_id, passenger_id], (err, existingBooking) => {
             if (err) {
                 res.status(500).json({ error: 'Database error while checking existing bookings' });
                 return;
@@ -81,7 +69,7 @@ export const createBooking = (req: AuthRequest, res: Response): void => {
                 WHERE ride_id = ? AND status = 'accepted'
             `;
 
-            db.get(getAcceptedSeatsQuery, [numRideId], (err, seatRow: { accepted_seats: number }) => {
+            db.get(getAcceptedSeatsQuery, [ride_id], (err, seatRow: { accepted_seats: number }) => {
                 if (err) {
                     res.status(500).json({ error: 'Database error while checking available seats' });
                     return;
@@ -89,7 +77,7 @@ export const createBooking = (req: AuthRequest, res: Response): void => {
 
                 const availableSeats = ride.seats_offered - seatRow.accepted_seats;
 
-                if (numSeats > availableSeats) {
+                if (seats > availableSeats) {
                     res.status(400).json({ 
                         error: `Not enough free seats available. Only ${availableSeats} seat(s) remaining` 
                     });
@@ -102,7 +90,7 @@ export const createBooking = (req: AuthRequest, res: Response): void => {
                     VALUES (?, ?, ?, 'pending')
                 `;
 
-                db.run(insertBookingQuery, [numRideId, passenger_id, numSeats], function (err) {
+                db.run(insertBookingQuery, [ride_id, passenger_id, seats], function (err) {
                     if (err) {
                         res.status(500).json({ error: 'Failed to create booking' });
                         return;
@@ -126,8 +114,8 @@ export const createBooking = (req: AuthRequest, res: Response): void => {
                             message: 'Booking request submitted successfully', 
                             booking_id: bookingId,
                             status: 'pending',
-                            seats: numSeats,
-                            ride_id: numRideId
+                            seats,
+                            ride_id
                         });
                     });
                 });
@@ -147,18 +135,8 @@ export const createBooking = (req: AuthRequest, res: Response): void => {
  */
 export const respondToBooking = (req: AuthRequest, res: Response): void => {
     const driver_id = req.user?.id;
-    const booking_id = Number(req.params.id);
-    const { status } = req.body;
-
-    if (!Number.isInteger(booking_id) || booking_id <= 0) {
-        res.status(400).json({ error: 'Invalid booking ID' });
-        return;
-    }
-
-    if (!status || !['accepted', 'rejected'].includes(status)) {
-        res.status(400).json({ error: "Decision status must be either 'accepted' or 'rejected'" });
-        return;
-    }
+    const { id: booking_id } = res.locals.validated.params as { id: number };
+    const { status } = req.body as RespondToBookingBody;
 
     // 1. Fetch booking and associated ride information to verify ownership and state
     const getBookingAndRideQuery = `
@@ -338,12 +316,7 @@ export const respondToBooking = (req: AuthRequest, res: Response): void => {
  */
 export const cancelBooking = (req: AuthRequest, res: Response): void => {
     const passenger_id = req.user?.id;
-    const booking_id = Number(req.params.id);
-
-    if (!Number.isInteger(booking_id) || booking_id <= 0) {
-        res.status(400).json({ error: 'Invalid booking ID' });
-        return;
-    }
+    const { id: booking_id } = res.locals.validated.params as { id: number };
 
     const getBookingQuery = `
         SELECT 
@@ -486,12 +459,7 @@ export const readAllBookings = (req: AuthRequest, res: Response): void => {
 // Driver views bookings for a specific ride they own
 export const getRideBookings = (req: AuthRequest, res: Response): void => {
     const driver_id = req.user?.id;
-    const ride_id = Number(req.params.id);
-
-    if (!Number.isInteger(ride_id) || ride_id <= 0) {
-        res.status(400).json({ error: 'Invalid ride ID' });
-        return;
-    }
+    const { id: ride_id } = res.locals.validated.params as { id: number };
 
     // Verify driver owns the ride
     const verifyRideQuery = `SELECT id FROM rides WHERE id = ? AND driver_id = ?`;

@@ -5,11 +5,26 @@ import {
     readRatings,
     deleteRating
 } from '../controllers/rating.controller.js';
+import { validate } from '../middleware/validate.middleware.js';
+import { idParamSchema } from '../schemas/common.schema.js';
+import { createRatingBodySchema, readRatingsQuerySchema } from '../schemas/rating.schema.js';
 
 const router = Router();
 
-router.get('/', readRatings);
-router.post('/', authenticateToken, requireRole('Passenger', 'Driver,Passenger'), createRating);
-router.delete('/:id', authenticateToken, requireRole('Administrator'), deleteRating);
+router.get('/', validate({ query: readRatingsQuerySchema }), readRatings);
+router.post(
+    '/',
+    authenticateToken,
+    requireRole('Passenger', 'Driver,Passenger'),
+    validate({ body: createRatingBodySchema }),
+    createRating
+);
+router.delete(
+    '/:id',
+    authenticateToken,
+    requireRole('Administrator'),
+    validate({ params: idParamSchema }),
+    deleteRating
+);
 
 export default router;

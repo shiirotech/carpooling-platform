@@ -1,6 +1,7 @@
 import { Request, Response } from 'express';
 import { AuthRequest } from '../middleware/auth.middleware.js';
 import db from '../db/database.js';
+import { CreateRatingBody, ReadRatingsQuery } from '../schemas/rating.schema.js';
 
 /*
  * Passenger rates the driver after a ride is finished (1 to 5, optional comment).
@@ -8,42 +9,12 @@ import db from '../db/database.js';
  */
 export const createRating = (req: AuthRequest, res: Response): void => {
     const passenger_id = req.user?.id;
-    const { ride_id, value, comment } = req.body;
-
-    if (ride_id === undefined || value === undefined) {
-        res.status(400).json({ error: 'Ride ID and rating value are required' });
-        return;
-    }
-
-    const numRideId = Number(ride_id);
-    const numValue = Number(value);
-
-    if (!Number.isInteger(numRideId) || numRideId <= 0) {
-        res.status(400).json({ error: 'Ride ID must be a positive integer' });
-        return;
-    }
-
-    if (!Number.isInteger(numValue) || numValue < 1 || numValue > 5) {
-        res.status(400).json({ error: 'Rating value must be an integer between 1 and 5' });
-        return;
-    }
-
-    let sanitizedComment: string | null = null;
-    if (comment !== undefined && comment !== null) {
-        if (typeof comment !== 'string') {
-            res.status(400).json({ error: 'Comment must be a string' });
-            return;
-        }
-        const trimmed = comment.trim();
-        if (trimmed.length > 0) {
-            sanitizedComment = trimmed;
-        }
-    }
+    const { ride_id, value, comment } = req.body as CreateRatingBody;
 
     // 1. Fetch ride to verify it exists and is finished
     const getRideQuery = `SELECT id, driver_id, status FROM rides WHERE id = ?`;
 
-    db.get(getRideQuery, [numRideId], (err, ride: { id: number; driver_id: number; status: string }) => {
+    db.get(getRideQuery, [ride_id], (err, ride: { id: number; driver_id: number; status: string }) => {
         if (err) {
             res.status(500).json({ error: 'Database error while verifying ride' });
             return;
@@ -70,7 +41,7 @@ export const createRating = (req: AuthRequest, res: Response): void => {
             WHERE ride_id = ? AND passenger_id = ? AND status = 'accepted'
         `;
 
-        db.get(checkBookingQuery, [numRideId, passenger_id], (bErr, booking) => {
+        db.get(checkBookingQuery, [ride_id, passenger_id], (bErr, booking) => {
             if (bErr) {
                 res.status(500).json({ error: 'Database error while verifying booking' });
                 return;
@@ -87,7 +58,7 @@ export const createRating = (req: AuthRequest, res: Response): void => {
                 VALUES (?, ?, ?, ?, ?)
             `;
 
-            db.run(insertRatingQuery, [numValue, sanitizedComment, numRideId, passenger_id, ride.driver_id], function (insertErr) {
+            db.run(insertRatingQuery, [value, comment, ride_id, passenger_id, ride.driver_id], function (insertErr) {
                 if (insertErr) {
                     if (insertErr.message.includes('UNIQUE')) {
                         res.status(409).json({ error: 'You have already rated the driver for this ride' });
@@ -100,9 +71,9 @@ export const createRating = (req: AuthRequest, res: Response): void => {
                 res.status(201).json({
                     message: 'Rating submitted successfully',
                     rating_id: this.lastID,
-                    value: numValue,
-                    comment: sanitizedComment,
-                    ride_id: numRideId,
+                    value,
+                    comment,
+                    ride_id,
                     driver_id: ride.driver_id
                 });
             });
@@ -114,31 +85,20 @@ export const createRating = (req: AuthRequest, res: Response): void => {
  * Retrieve ratings (publicly readable, supports optional ?driver_id= and ?ride_id= filters).
  * Also returns summary statistics (average_rating and total_ratings) for the matching scope.
  */
-export const readRatings = (req: Request, res: Response): void => {
-    const driverIdParam = req.query.driver_id as string | undefined;
-    const rideIdParam = req.query.ride_id as string | undefined;
+export const readRatings = (_req: Request, res: Response): void => {
+    const { driver_id: driverId, ride_id: rideId } = res.locals.validated.query as ReadRatingsQuery;
 
     let whereClause = `WHERE 1=1`;
     const params: number[] = [];
 
-    if (driverIdParam !== undefined && driverIdParam.trim() !== '') {
-        const numDriverId = Number(driverIdParam);
-        if (!Number.isInteger(numDriverId) || numDriverId <= 0) {
-            res.status(400).json({ error: 'Driver id must be a positive integer' });
-            return;
-        }
+    if (driverId !== undefined) {
         whereClause += ` AND rt.driver_id = ?`;
-        params.push(numDriverId);
+        params.push(driverId);
     }
 
-    if (rideIdParam !== undefined && rideIdParam.trim() !== '') {
-        const numRideId = Number(rideIdParam);
-        if (!Number.isInteger(numRideId) || numRideId <= 0) {
-            res.status(400).json({ error: 'Ride id must be a positive integer' });
-            return;
-        }
+    if (rideId !== undefined) {
         whereClause += ` AND rt.ride_id = ?`;
-        params.push(numRideId);
+        params.push(rideId);
     }
 
     const summaryQuery = `
@@ -194,13 +154,8 @@ export const readRatings = (req: Request, res: Response): void => {
 };
 
 // admin
-export const deleteRating = (req: AuthRequest, res: Response): void => {
-    const rating_id = Number(req.params.id);
-
-    if (!Number.isInteger(rating_id) || rating_id <= 0) {
-        res.status(400).json({ error: 'Invalid rating ID format' });
-        return;
-    }
+export const deleteRating = (_req: AuthRequest, res: Response): void => {
+    const { id: rating_id } = res.locals.validated.params as { id: number };
 
     const deleteQuery = `DELETE FROM ratings WHERE id = ?`;
 

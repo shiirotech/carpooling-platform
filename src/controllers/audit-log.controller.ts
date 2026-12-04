@@ -1,98 +1,50 @@
 import { Response } from 'express';
 import { AuthRequest } from '../middleware/auth.middleware.js';
 import db from '../db/database.js';
+import { ReadAllAuditLogsQuery } from '../schemas/audit-log.schema.js';
 
 /*
  * Administrator views audit logs of ride and booking status changes.
  * Supports optional filtering by entity_type, entity_id, changed_by_id,
  * date range (from_date, to_date) and pagination (page, limit).
  */
-export const readAllAuditLogs = (req: AuthRequest, res: Response): void => {
-    const entityTypeParam = req.query.entity_type as string | undefined;
-    const entityIdParam = req.query.entity_id as string | undefined;
-    const changedByIdParam = req.query.changed_by_id as string | undefined;
-    const fromDateParam = req.query.from_date as string | undefined;
-    const toDateParam = req.query.to_date as string | undefined;
-    const pageParam = req.query.page as string | undefined;
-    const limitParam = req.query.limit as string | undefined;
+export const readAllAuditLogs = (_req: AuthRequest, res: Response): void => {
+    const {
+        entity_type: entityType,
+        entity_id: entityId,
+        changed_by_id: changedById,
+        from_date: fromDate,
+        to_date: toDate,
+        page,
+        limit
+    } = res.locals.validated.query as ReadAllAuditLogsQuery;
 
     let whereClause = `WHERE 1=1`;
     const filterParams: (string | number)[] = [];
 
-    // Validate entity_type filter
-    if (entityTypeParam !== undefined && entityTypeParam.trim() !== '') {
-        const trimmedType = entityTypeParam.trim();
-        const allowedEntityTypes = ['Ride', 'Booking'];
-        if (!allowedEntityTypes.includes(trimmedType)) {
-            res.status(400).json({ error: "Invalid entity_type. Allowed values are: 'Ride', 'Booking'" });
-            return;
-        }
+    if (entityType) {
         whereClause += ` AND al.entity_type = ?`;
-        filterParams.push(trimmedType);
+        filterParams.push(entityType);
     }
 
-    // Validate entity_id filter
-    if (entityIdParam !== undefined && entityIdParam.trim() !== '') {
-        const numEntityId = Number(entityIdParam);
-        if (!Number.isInteger(numEntityId) || numEntityId <= 0) {
-            res.status(400).json({ error: 'entity_id must be a positive integer' });
-            return;
-        }
+    if (entityId !== undefined) {
         whereClause += ` AND al.entity_id = ?`;
-        filterParams.push(numEntityId);
+        filterParams.push(entityId);
     }
 
-    // Validate changed_by_id filter
-    if (changedByIdParam !== undefined && changedByIdParam.trim() !== '') {
-        const numChangedById = Number(changedByIdParam);
-        if (!Number.isInteger(numChangedById) || numChangedById <= 0) {
-            res.status(400).json({ error: 'changed_by_id must be a positive integer' });
-            return;
-        }
+    if (changedById !== undefined) {
         whereClause += ` AND al.changed_by_id = ?`;
-        filterParams.push(numChangedById);
+        filterParams.push(changedById);
     }
 
-    // Validate date range filters
-    let parsedFromDate: Date | undefined;
-    if (fromDateParam !== undefined && fromDateParam.trim() !== '') {
-        parsedFromDate = new Date(fromDateParam.trim());
-        if (isNaN(parsedFromDate.getTime())) {
-            res.status(400).json({ error: 'Invalid from_date format' });
-            return;
-        }
+    if (fromDate) {
         whereClause += ` AND date(al.created_at) >= date(?)`;
-        filterParams.push(fromDateParam.trim());
+        filterParams.push(fromDate);
     }
 
-    let parsedToDate: Date | undefined;
-    if (toDateParam !== undefined && toDateParam.trim() !== '') {
-        parsedToDate = new Date(toDateParam.trim());
-        if (isNaN(parsedToDate.getTime())) {
-            res.status(400).json({ error: 'Invalid to_date format' });
-            return;
-        }
+    if (toDate) {
         whereClause += ` AND date(al.created_at) <= date(?)`;
-        filterParams.push(toDateParam.trim());
-    }
-
-    if (parsedFromDate && parsedToDate && parsedFromDate > parsedToDate) {
-        res.status(400).json({ error: 'from_date cannot be later than to_date' });
-        return;
-    }
-
-    // Validate pagination parameters
-    const page = pageParam !== undefined && pageParam.trim() !== '' ? Number(pageParam) : 1;
-    const limit = limitParam !== undefined && limitParam.trim() !== '' ? Number(limitParam) : 20;
-
-    if (!Number.isInteger(page) || page < 1) {
-        res.status(400).json({ error: 'page must be a positive integer' });
-        return;
-    }
-
-    if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
-        res.status(400).json({ error: 'limit must be an integer between 1 and 100' });
-        return;
+        filterParams.push(toDate);
     }
 
     const offset = (page - 1) * limit;
@@ -153,13 +105,8 @@ export const readAllAuditLogs = (req: AuthRequest, res: Response): void => {
 };
 
 // Administrator views a single audit log entry by ID.
-export const readAuditLogById = (req: AuthRequest, res: Response): void => {
-    const log_id = Number(req.params.id);
-
-    if (!Number.isInteger(log_id) || log_id <= 0) {
-        res.status(400).json({ error: 'Invalid audit log ID format' });
-        return;
-    }
+export const readAuditLogById = (_req: AuthRequest, res: Response): void => {
+    const { id: log_id } = res.locals.validated.params as { id: number };
 
     const query = `
         SELECT

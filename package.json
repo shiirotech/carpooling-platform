@@ -2,8 +2,12 @@
   "name": "carpooling-platform",
   "version": "1.0.0",
   "description": "",
-  "main": "index.js",
+  "main": "dist/server.js",
   "scripts": {
+    "dev": "tsx watch src/server.ts",
+    "build": "tsc",
+    "start": "node dist/server.js",
+    "init-db": "tsx src/db/init.ts",
     "test": "echo \"Error: no test specified\" && exit 1"
   },
   "keywords": [],

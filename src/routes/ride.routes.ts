@@ -22,7 +22,6 @@ import {
 const router = Router();
 
 router.get('/', validate({ query: searchRidesQuerySchema }), searchRides);
-router.get('/:id', validate({ params: idParamSchema }), readRideById);
 
 router.get(
     '/all',
@@ -39,6 +38,8 @@ router.get(
     validate({ query: readDriverRidesQuerySchema }),
     readDriverRides
 );
+
+router.get('/:id', validate({ params: idParamSchema }), readRideById);
 
 router.get(
     '/:id/bookings',

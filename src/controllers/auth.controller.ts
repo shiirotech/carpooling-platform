@@ -66,7 +66,7 @@ export const login = (req: Request, res: Response): void => {
         }
 
         const token = jwt.sign(
-            { id: row.id, roles: row.roles },
+            { id: row.id, roles: row.roles, token_version: row.token_version ?? 0 },
             JWT_SECRET,
             { expiresIn: '24h' }
         );

@@ -53,7 +53,8 @@ export const initializeDatabase = (
                     name TEXT NOT NULL,
                     email TEXT UNIQUE NOT NULL,
                     password_hash TEXT NOT NULL,
-                    roles TEXT NOT NULL
+                    roles TEXT NOT NULL,
+                    token_version INTEGER NOT NULL DEFAULT 0
                 )`
             );
 

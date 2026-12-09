@@ -31,19 +31,39 @@ describe('User API (/api/users)', () => {
             expect(res.status).toBe(401);
         });
 
-        it('PUT /api/users/profile/update updates name and email', async () => {
+        it('PUT /api/users/profile/update keeps session on name-only edit, invalidates session on email change', async () => {
             const { token } = await loginAs('p1@test.com');
 
-            const updateRes = await request(app)
+            // Name-only update keeps the current session active
+            const nameOnlyRes = await request(app)
                 .put('/api/users/profile/update')
                 .set(authHeader(token))
-                .send({ name: 'Updated Passenger', email: 'P1.NEW@test.com' });
+                .send({ name: 'Updated Passenger' });
+            expect(nameOnlyRes.status).toBe(200);
 
-            expect(updateRes.status).toBe(200);
-
-            const profileRes = await request(app)
+            const stillActiveRes = await request(app)
                 .get('/api/users/profile')
                 .set(authHeader(token));
+            expect(stillActiveRes.status).toBe(200);
+            expect(stillActiveRes.body.name).toBe('Updated Passenger');
+
+            // Email update invalidates the old token
+            const emailRes = await request(app)
+                .put('/api/users/profile/update')
+                .set(authHeader(token))
+                .send({ email: 'P1.NEW@test.com' });
+            expect(emailRes.status).toBe(200);
+
+            const oldTokenRes = await request(app)
+                .get('/api/users/profile')
+                .set(authHeader(token));
+            expect(oldTokenRes.status).toBe(401);
+
+            // Logging in with the new email issues a valid token
+            const { token: freshToken } = await loginAs('p1.new@test.com');
+            const profileRes = await request(app)
+                .get('/api/users/profile')
+                .set(authHeader(freshToken));
 
             expect(profileRes.status).toBe(200);
             expect(profileRes.body.name).toBe('Updated Passenger');
@@ -87,6 +107,12 @@ describe('User API (/api/users)', () => {
                 .send({ oldPassword: DEMO_PASSWORD, newPassword: 'newpassword123' });
             expect(okRes.status).toBe(200);
 
+            // Existing token is immediately invalidated after password change
+            const oldTokenRes = await request(app)
+                .get('/api/users/profile')
+                .set(authHeader(token));
+            expect(oldTokenRes.status).toBe(401);
+
             // Old password fails, new password works
             const oldLogin = await request(app)
                 .post('/api/auth/login')
@@ -118,8 +144,9 @@ describe('User API (/api/users)', () => {
             expect(adminRes.body[0].password_hash).toBeUndefined();
         });
 
-        it('PUT /api/users/:id/roles allows valid role change when no active rides/bookings block it', async () => {
+        it('PUT /api/users/:id/roles updates role and invalidates the user existing session', async () => {
             const { token: adminToken } = await loginAs('admin@test.com');
+            const { token: oldUserToken } = await loginAs('p4@test.com');
 
             // User 8 (p4@test.com) only has a booking on finished ride 4
             const res = await request(app)
@@ -129,11 +156,20 @@ describe('User API (/api/users)', () => {
 
             expect(res.status).toBe(200);
 
-            const usersRes = await request(app)
-                .get('/api/users')
-                .set(authHeader(adminToken));
-            const updatedUser = usersRes.body.find((u: { id: number }) => u.id === 8);
-            expect(updatedUser.roles).toBe('Driver');
+            // Old token is immediately rejected with 401
+            const staleRes = await request(app)
+                .get('/api/users/profile')
+                .set(authHeader(oldUserToken));
+            expect(staleRes.status).toBe(401);
+
+            // Re-logging in grants a fresh token with the new Driver role
+            const { token: newUserToken, user } = await loginAs('p4@test.com');
+            expect(user.roles).toBe('Driver');
+
+            const vehiclesRes = await request(app)
+                .get('/api/vehicles')
+                .set(authHeader(newUserToken));
+            expect(vehiclesRes.status).toBe(200);
         });
 
         it('PUT /api/users/:id/roles blocks removing Driver role while active rides exist', async () => {

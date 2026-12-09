@@ -33,34 +33,51 @@ export const updateProfile = (req: AuthRequest, res: Response): void => {
     const user_id = req.user?.id;
     const { name, email } = req.body as UpdateProfileBody;
 
-    const fields: string[] = [];
-    const params: (string | number)[] = [];
-
-    if (name !== undefined) {
-        fields.push('name = ?');
-        params.push(name);
-    }
-
-    if (email !== undefined) {
-        fields.push('email = ?');
-        params.push(email);
-    }
-
-    params.push(user_id!);
-
-    const query = `UPDATE users SET ${fields.join(', ')} WHERE id = ?`;
-
-    db.run(query, params, function(err) {
-        if (err) {
-            if (err.message.includes('UNIQUE')) {
-                res.status(409).json({ error: 'Email is already in use' });
-            } else {
-                res.status(500).json({ error: 'Failed to update profile' });
-            }
+    const getUserQuery = `SELECT email FROM users WHERE id = ?`;
+    db.get(getUserQuery, [user_id], (fetchErr, currentUser: { email: string } | undefined) => {
+        if (fetchErr) {
+            res.status(500).json({ error: 'Failed to retrieve user data' });
             return;
         }
 
-        res.status(200).json({ message: 'Profile updated successfully' });
+        if (!currentUser) {
+            res.status(404).json({ error: 'User not found' });
+            return;
+        }
+
+        const fields: string[] = [];
+        const params: (string | number)[] = [];
+
+        if (name !== undefined) {
+            fields.push('name = ?');
+            params.push(name);
+        }
+
+        if (email !== undefined) {
+            fields.push('email = ?');
+            params.push(email);
+
+            if (email !== currentUser.email) {
+                fields.push('token_version = token_version + 1');
+            }
+        }
+
+        params.push(user_id!);
+
+        const query = `UPDATE users SET ${fields.join(', ')} WHERE id = ?`;
+
+        db.run(query, params, function(err) {
+            if (err) {
+                if (err.message.includes('UNIQUE')) {
+                    res.status(409).json({ error: 'Email is already in use' });
+                } else {
+                    res.status(500).json({ error: 'Failed to update profile' });
+                }
+                return;
+            }
+
+            res.status(200).json({ message: 'Profile updated successfully' });
+        });
     });
 };
 
@@ -89,7 +106,7 @@ export const changePassword = (req: AuthRequest, res: Response): void => {
         }
 
         const newHash = bcrypt.hashSync(newPassword, 10);
-        const updateQuery = `UPDATE users SET password_hash = ? WHERE id = ?`;
+        const updateQuery = `UPDATE users SET password_hash = ?, token_version = token_version + 1 WHERE id = ?`;
 
         db.run(updateQuery, [newHash, user_id], function(err) {
             if (err) {
@@ -131,6 +148,11 @@ export const updateUserRoles = (req: AuthRequest, res: Response): void => {
 
         if (!targetRow) {
             res.status(404).json({ error: 'User not found' });
+            return;
+        }
+
+        if (newRoles === targetRow.roles) {
+            res.status(200).json({ message: 'User roles unchanged' });
             return;
         }
 
@@ -206,7 +228,7 @@ export const updateUserRoles = (req: AuthRequest, res: Response): void => {
         };
 
         const applyRoleUpdate = () => {
-            const updateQuery = `UPDATE users SET roles = ? WHERE id = ?`;
+            const updateQuery = `UPDATE users SET roles = ?, token_version = token_version + 1 WHERE id = ?`;
             
             db.run(updateQuery, [newRoles, target_id], (err) => {
                 if (err) {

@@ -35,7 +35,7 @@ export const authenticateToken = (req: AuthRequest, res: Response, next: NextFun
             return;
         }
 
-        const payload = decoded as { id: number; roles: string; exp?: number };
+        const payload = decoded as { id: number; roles: string; token_version?: number; exp?: number };
 
         // Check if token has been revoked via logout
         const checkRevokedQuery = `SELECT 1 FROM revoked_tokens WHERE token = ?`;
@@ -50,11 +50,25 @@ export const authenticateToken = (req: AuthRequest, res: Response, next: NextFun
                 return;
             }
 
-            req.user = { id: payload.id, roles: payload.roles };
-            req.token = token;
-            req.tokenExp = payload.exp;
+            // Verify user still exists and token_version matches (invalidates sessions on role/password/email change)
+            const checkUserQuery = `SELECT token_version FROM users WHERE id = ?`;
+            db.get(checkUserQuery, [payload.id], (userErr, userRow: { token_version: number } | undefined) => {
+                if (userErr) {
+                    res.status(500).json({ error: 'Database error while verifying session' });
+                    return;
+                }
 
-            next();
+                if (!userRow || userRow.token_version !== payload.token_version) {
+                    res.status(401).json({ error: 'Session invalidated due to account changes. Please log in again' });
+                    return;
+                }
+
+                req.user = { id: payload.id, roles: payload.roles };
+                req.token = token;
+                req.tokenExp = payload.exp;
+
+                next();
+            });
         });
     });
 };

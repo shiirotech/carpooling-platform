@@ -1,7 +1,8 @@
 import { Request, Response, NextFunction } from 'express';
 import jwt from 'jsonwebtoken';
 import dotenv from 'dotenv';
-import db from '../db/database.js';
+import { dbGet } from '../db/query.js';
+import { AppError } from '../utils/app-error.js';
 
 dotenv.config();
 
@@ -20,70 +21,62 @@ export interface AuthRequest extends Request {
     tokenExp?: number;
 }
 
-export const authenticateToken = (req: AuthRequest, res: Response, next: NextFunction): void => {
+export const authenticateToken = async (
+    req: AuthRequest,
+    _res: Response,
+    next: NextFunction
+): Promise<void> => {
     const authHeader = req.headers['authorization'];
     const token = authHeader && authHeader.split(' ')[1];
 
     if (!token) {
-        res.status(401).json({ error: 'Access denied. No token provided' });
-        return;
+        throw new AppError(401, 'Access denied. No token provided');
     }
 
-    jwt.verify(token, JWT_SECRET, (err, decoded) => {
-        if (err) {
-            res.status(403).json({ error: 'Invalid or expired token' });
-            return;
-        }
+    let payload: { id: number; roles: string; token_version?: number; exp?: number };
+    try {
+        payload = jwt.verify(token, JWT_SECRET) as {
+            id: number;
+            roles: string;
+            token_version?: number;
+            exp?: number;
+        };
+    } catch {
+        throw new AppError(403, 'Invalid or expired token');
+    }
 
-        const payload = decoded as { id: number; roles: string; token_version?: number; exp?: number };
+    // Check if token has been revoked via logout
+    const checkRevokedQuery = `SELECT 1 FROM revoked_tokens WHERE token = ?`;
+    const revokedRow = await dbGet(checkRevokedQuery, [token]);
 
-        // Check if token has been revoked via logout
-        const checkRevokedQuery = `SELECT 1 FROM revoked_tokens WHERE token = ?`;
-        db.get(checkRevokedQuery, [token], (dbErr, row) => {
-            if (dbErr) {
-                res.status(500).json({ error: 'Database error while verifying token' });
-                return;
-            }
+    if (revokedRow) {
+        throw new AppError(401, 'Token has been revoked. Please log in again');
+    }
 
-            if (row) {
-                res.status(401).json({ error: 'Token has been revoked. Please log in again' });
-                return;
-            }
+    // Verify user still exists and token_version matches (invalidates sessions on role/password/email change)
+    const checkUserQuery = `SELECT token_version FROM users WHERE id = ?`;
+    const userRow = await dbGet<{ token_version: number }>(checkUserQuery, [payload.id]);
 
-            // Verify user still exists and token_version matches (invalidates sessions on role/password/email change)
-            const checkUserQuery = `SELECT token_version FROM users WHERE id = ?`;
-            db.get(checkUserQuery, [payload.id], (userErr, userRow: { token_version: number } | undefined) => {
-                if (userErr) {
-                    res.status(500).json({ error: 'Database error while verifying session' });
-                    return;
-                }
+    if (!userRow || userRow.token_version !== payload.token_version) {
+        throw new AppError(401, 'Session invalidated due to account changes. Please log in again');
+    }
 
-                if (!userRow || userRow.token_version !== payload.token_version) {
-                    res.status(401).json({ error: 'Session invalidated due to account changes. Please log in again' });
-                    return;
-                }
+    req.user = { id: payload.id, roles: payload.roles };
+    req.token = token;
+    req.tokenExp = payload.exp;
 
-                req.user = { id: payload.id, roles: payload.roles };
-                req.token = token;
-                req.tokenExp = payload.exp;
-
-                next();
-            });
-        });
-    });
+    next();
 };
 
 // quick helper to protect routes meant only for specific roles
 export const requireRole = (...allowedRoles: string[]) => {
-    return (req: AuthRequest, res: Response, next: NextFunction): void => {
+    return (req: AuthRequest, _res: Response, next: NextFunction): void => {
         if (!req.user) {
-            res.status(401).json({ error: 'Not authenticated' });
-            return;
+            throw new AppError(401, 'Not authenticated');
         }
 
         if (!allowedRoles.includes(req.user.roles)) {
-            res.status(403).json({ error: `Access denied. Requires one of: ${allowedRoles.join(', ')}` });
-            return;
+            throw new AppError(403, `Access denied. Requires one of: ${allowedRoles.join(', ')}`);
         }
 
         next();

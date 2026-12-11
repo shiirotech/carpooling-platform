@@ -1,3 +1,5 @@
+// This file converts SQLite callbacks into Promises
+
 import db from './database.js';
 
 export interface RunResult {
@@ -5,10 +7,7 @@ export interface RunResult {
     changes: number;
 }
 
-export const dbGet = <T = Record<string, unknown>>(
-    sql: string,
-    params: unknown[] = []
-): Promise<T | undefined> => {
+export const dbGet = <T>(sql: string, params: unknown[] = []): Promise<T | undefined> => {
     return new Promise((resolve, reject) => {
         db.get(sql, params, (err, row) => {
             if (err) {
@@ -20,25 +19,19 @@ export const dbGet = <T = Record<string, unknown>>(
     });
 };
 
-export const dbAll = <T = Record<string, unknown>>(
-    sql: string,
-    params: unknown[] = []
-): Promise<T[]> => {
+export const dbAll = <T>(sql: string, params: unknown[] = []): Promise<T[]> => {
     return new Promise((resolve, reject) => {
         db.all(sql, params, (err, rows) => {
             if (err) {
                 reject(err);
                 return;
             }
-            resolve((rows ?? []) as T[]);
+            resolve(rows as T[]);
         });
     });
 };
 
-export const dbRun = (
-    sql: string,
-    params: unknown[] = []
-): Promise<RunResult> => {
+export const dbRun = (sql: string, params: unknown[] = []): Promise<RunResult> => {
     return new Promise((resolve, reject) => {
         db.run(sql, params, function (err) {
             if (err) {

@@ -1,14 +1,16 @@
 import { Response } from 'express';
 import { AuthRequest } from '../middleware/auth.middleware.js';
-import db from '../db/database.js';
+import { dbAll, dbGet } from '../db/query.js';
+import { AuditLogWithActor } from '../models/audit-log.model.js';
 import { ReadAllAuditLogsQuery } from '../schemas/audit-log.schema.js';
+import { AppError } from '../utils/app-error.js';
 
 /*
  * Administrator views audit logs of ride and booking status changes.
  * Supports optional filtering by entity_type, entity_id, changed_by_id,
  * date range (from_date, to_date) and pagination (page, limit).
  */
-export const readAllAuditLogs = (_req: AuthRequest, res: Response): void => {
+export const readAllAuditLogs = async (_req: AuthRequest, res: Response): Promise<void> => {
     const {
         entity_type: entityType,
         entity_id: entityId,
@@ -56,56 +58,45 @@ export const readAllAuditLogs = (_req: AuthRequest, res: Response): void => {
         ${whereClause}
     `;
 
-    db.get(countQuery, filterParams, (countErr, countRow: { total: number }) => {
-        if (countErr) {
-            res.status(500).json({ error: 'Database error while counting audit logs' });
-            return;
+    const countRow = await dbGet<{ total: number }>(countQuery, filterParams);
+    const total = countRow ? countRow.total : 0;
+    const totalPages = Math.ceil(total / limit);
+
+    // 2. Fetch paginated audit logs joined with actor details (newest first)
+    const dataQuery = `
+        SELECT
+            al.id,
+            al.entity_type,
+            al.entity_id,
+            al.old_status,
+            al.new_status,
+            al.created_at,
+            al.changed_by_id,
+            u.name AS changed_by_name,
+            u.email AS changed_by_email,
+            u.roles AS changed_by_roles
+        FROM audit_logs al
+        JOIN users u ON al.changed_by_id = u.id
+        ${whereClause}
+        ORDER BY al.created_at DESC, al.id DESC
+        LIMIT ? OFFSET ?
+    `;
+
+    const logs = await dbAll<AuditLogWithActor>(dataQuery, [...filterParams, limit, offset]);
+
+    res.status(200).json({
+        data: logs,
+        pagination: {
+            total,
+            page,
+            limit,
+            totalPages
         }
-
-        const total = countRow ? countRow.total : 0;
-        const totalPages = Math.ceil(total / limit);
-
-        // 2. Fetch paginated audit logs joined with actor details (newest first)
-        const dataQuery = `
-            SELECT
-                al.id,
-                al.entity_type,
-                al.entity_id,
-                al.old_status,
-                al.new_status,
-                al.created_at,
-                al.changed_by_id,
-                u.name AS changed_by_name,
-                u.email AS changed_by_email,
-                u.roles AS changed_by_roles
-            FROM audit_logs al
-            JOIN users u ON al.changed_by_id = u.id
-            ${whereClause}
-            ORDER BY al.created_at DESC, al.id DESC
-            LIMIT ? OFFSET ?
-        `;
-
-        db.all(dataQuery, [...filterParams, limit, offset], (err, logs: any[]) => {
-            if (err) {
-                res.status(500).json({ error: 'Database error while retrieving audit logs' });
-                return;
-            }
-
-            res.status(200).json({
-                data: logs,
-                pagination: {
-                    total,
-                    page,
-                    limit,
-                    totalPages
-                }
-            });
-        });
     });
 };
 
 // Administrator views a single audit log entry by ID.
-export const readAuditLogById = (_req: AuthRequest, res: Response): void => {
+export const readAuditLogById = async (_req: AuthRequest, res: Response): Promise<void> => {
     const { id: log_id } = res.locals.validated.params as { id: number };
 
     const query = `
@@ -125,17 +116,11 @@ export const readAuditLogById = (_req: AuthRequest, res: Response): void => {
         WHERE al.id = ?
     `;
 
-    db.get(query, [log_id], (err, log) => {
-        if (err) {
-            res.status(500).json({ error: 'Database error while fetching audit log entry' });
-            return;
-        }
+    const log = await dbGet<AuditLogWithActor>(query, [log_id]);
 
-        if (!log) {
-            res.status(404).json({ error: 'Audit log entry not found' });
-            return;
-        }
+    if (!log) {
+        throw new AppError(404, 'Audit log entry not found');
+    }
 
-        res.status(200).json(log);
-    });
+    res.status(200).json(log);
 };

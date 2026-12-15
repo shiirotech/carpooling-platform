@@ -1,245 +1,167 @@
 import { Response } from 'express';
 import bcrypt from 'bcrypt';
 import { AuthRequest } from '../middleware/auth.middleware.js';
-import db from '../db/database.js';
+import { dbAll, dbGet, dbRun } from '../db/query.js';
 import { SafeUser } from '../models/user.model.js';
 import {
     UpdateProfileBody,
     ChangePasswordBody,
     UpdateUserRolesBody
 } from '../schemas/user.schema.js';
+import { AppError } from '../utils/app-error.js';
 
-export const readProfile = (req: AuthRequest, res: Response): void => {
+export const readProfile = async (req: AuthRequest, res: Response): Promise<void> => {
     const user_id = req.user?.id;
 
     const query = `SELECT id, name, email, roles FROM users WHERE id = ?`;
+    const row = await dbGet<SafeUser>(query, [user_id]);
 
-    db.get(query, [user_id], (err, row: SafeUser) => {
-        if (err) {
-            res.status(500).json({ error: 'Failed to fetch user profile' });
-            return;
-        }
+    if (!row) {
+        throw new AppError(404, 'User not found');
+    }
 
-        if (!row) {
-            res.status(404).json({ error: 'User not found' });
-            return;
-        }
-
-        res.status(200).json(row);
-    });
+    res.status(200).json(row);
 };
 
-export const updateProfile = (req: AuthRequest, res: Response): void => {
+export const updateProfile = async (req: AuthRequest, res: Response): Promise<void> => {
     const user_id = req.user?.id;
     const { name, email } = req.body as UpdateProfileBody;
 
     const getUserQuery = `SELECT email FROM users WHERE id = ?`;
-    db.get(getUserQuery, [user_id], (fetchErr, currentUser: { email: string } | undefined) => {
-        if (fetchErr) {
-            res.status(500).json({ error: 'Failed to retrieve user data' });
-            return;
+    const currentUser = await dbGet<{ email: string }>(getUserQuery, [user_id]);
+
+    if (!currentUser) {
+        throw new AppError(404, 'User not found');
+    }
+
+    const fields: string[] = [];
+    const params: (string | number)[] = [];
+
+    if (name !== undefined) {
+        fields.push('name = ?');
+        params.push(name);
+    }
+
+    if (email !== undefined) {
+        fields.push('email = ?');
+        params.push(email);
+
+        if (email !== currentUser.email) {
+            fields.push('token_version = token_version + 1');
         }
+    }
 
-        if (!currentUser) {
-            res.status(404).json({ error: 'User not found' });
-            return;
+    params.push(user_id!);
+
+    const query = `UPDATE users SET ${fields.join(', ')} WHERE id = ?`;
+
+    try {
+        await dbRun(query, params);
+    } catch (err) {
+        if (err instanceof Error && err.message.includes('UNIQUE')) {
+            throw new AppError(409, 'Email is already in use');
         }
+        throw err;
+    }
 
-        const fields: string[] = [];
-        const params: (string | number)[] = [];
-
-        if (name !== undefined) {
-            fields.push('name = ?');
-            params.push(name);
-        }
-
-        if (email !== undefined) {
-            fields.push('email = ?');
-            params.push(email);
-
-            if (email !== currentUser.email) {
-                fields.push('token_version = token_version + 1');
-            }
-        }
-
-        params.push(user_id!);
-
-        const query = `UPDATE users SET ${fields.join(', ')} WHERE id = ?`;
-
-        db.run(query, params, function(err) {
-            if (err) {
-                if (err.message.includes('UNIQUE')) {
-                    res.status(409).json({ error: 'Email is already in use' });
-                } else {
-                    res.status(500).json({ error: 'Failed to update profile' });
-                }
-                return;
-            }
-
-            res.status(200).json({ message: 'Profile updated successfully' });
-        });
-    });
+    res.status(200).json({ message: 'Profile updated successfully' });
 };
 
-export const changePassword = (req: AuthRequest, res: Response): void => {
+export const changePassword = async (req: AuthRequest, res: Response): Promise<void> => {
     const user_id = req.user?.id;
     const { oldPassword, newPassword } = req.body as ChangePasswordBody;
 
     const query = `SELECT password_hash FROM users WHERE id = ?`;
+    const row = await dbGet<{ password_hash: string }>(query, [user_id]);
 
-    db.get(query, [user_id], (err, row: { password_hash: string}) => {
-        if (err) {
-            res.status(500).json({ error: 'Failed to retrieve user data' });
-            return;
-        }
+    if (!row) {
+        throw new AppError(404, 'User not found');
+    }
 
-        if (!row) {
-            res.status(404).json({ error: 'User not found' });
-            return;
-        }
+    const matches = await bcrypt.compare(oldPassword, row.password_hash);
 
-        const matches = bcrypt.compareSync(oldPassword, row.password_hash);
+    if (!matches) {
+        throw new AppError(401, 'Incorrect current password');
+    }
 
-        if (!matches) {
-            res.status(401).json({ error: 'Incorrect current password' });
-            return;
-        }
+    const newHash = await bcrypt.hash(newPassword, 10);
+    const updateQuery = `UPDATE users SET password_hash = ?, token_version = token_version + 1 WHERE id = ?`;
+    await dbRun(updateQuery, [newHash, user_id]);
 
-        const newHash = bcrypt.hashSync(newPassword, 10);
-        const updateQuery = `UPDATE users SET password_hash = ?, token_version = token_version + 1 WHERE id = ?`;
-
-        db.run(updateQuery, [newHash, user_id], function(err) {
-            if (err) {
-                res.status(500).json({ error: 'Failed to update password' });
-                return;
-            }
-
-            res.status(200).json({ message: 'Password updated successfully' });
-        });
-    });
+    res.status(200).json({ message: 'Password updated successfully' });
 };
 
 // admin
-export const readAllUsers = (_req: AuthRequest, res: Response): void => {
+export const readAllUsers = async (_req: AuthRequest, res: Response): Promise<void> => {
     const query = `SELECT id, name, email, roles FROM users`;
+    const rows = await dbAll<SafeUser>(query);
 
-    db.all(query, [], (err, rows: SafeUser[]) => {
-        if (err) {
-            res.status(500).json({ error: 'Failed to retrieve users' });
-            return;
-        }
-
-        res.status(200).json(rows);
-    });
+    res.status(200).json(rows);
 };
 
 // admin
-export const updateUserRoles = (req: AuthRequest, res: Response): void => {
+export const updateUserRoles = async (req: AuthRequest, res: Response): Promise<void> => {
     const { id: target_id } = res.locals.validated.params as { id: number };
     const { roles: newRoles } = req.body as UpdateUserRolesBody;
 
-    // fetch user's current roles
+    // 1. Fetch user's current roles
     const getUserQuery = `SELECT roles FROM users WHERE id = ?`;
-    db.get(getUserQuery, [target_id], (err, targetRow: { roles: string }) => {
-        if (err) {
-            res.status(500).json({ error: 'Failed to retrieve user roles' });
-            return;
+    const targetRow = await dbGet<{ roles: string }>(getUserQuery, [target_id]);
+
+    if (!targetRow) {
+        throw new AppError(404, 'User not found');
+    }
+
+    if (newRoles === targetRow.roles) {
+        res.status(200).json({ message: 'User roles unchanged' });
+        return;
+    }
+
+    const currentRoles = targetRow.roles.split(',');
+    const proposedRoles = newRoles.split(',');
+
+    const losingAdminRole = currentRoles.includes('Administrator') && !proposedRoles.includes('Administrator');
+    const losingDriverRole = currentRoles.includes('Driver') && !proposedRoles.includes('Driver');
+    const losingPassengerRole = currentRoles.includes('Passenger') && !proposedRoles.includes('Passenger');
+
+    if (target_id === req.user?.id && losingAdminRole) {
+        throw new AppError(400, 'Administrators cannot remove their own Administrator role');
+    }
+
+    // 2. If losing Driver role, verify no active/future rides exist
+    if (losingDriverRole) {
+        const checkDriverRides = `
+            SELECT COUNT(*) as count FROM rides
+            WHERE driver_id = ? AND status NOT IN ('finished', 'cancelled')
+        `;
+
+        const row = await dbGet<{ count: number }>(checkDriverRides, [target_id]);
+
+        if (row && row.count > 0) {
+            throw new AppError(400, 'Cannot remove Driver role while user has active or scheduled future rides');
         }
+    }
 
-        if (!targetRow) {
-            res.status(404).json({ error: 'User not found' });
-            return;
+    // 3. If losing Passenger role, verify no active/future bookings exist
+    if (losingPassengerRole) {
+        const checkPassengerBookings = `
+            SELECT COUNT(*) as count FROM bookings b
+            JOIN rides r ON b.ride_id = r.id
+            WHERE b.passenger_id = ?
+            AND b.status NOT IN ('rejected', 'cancelled')
+            AND r.status NOT IN ('finished', 'cancelled')
+        `;
+
+        const row = await dbGet<{ count: number }>(checkPassengerBookings, [target_id]);
+
+        if (row && row.count > 0) {
+            throw new AppError(400, 'Cannot remove Passenger role while user has active or upcoming ride bookings');
         }
+    }
 
-        if (newRoles === targetRow.roles) {
-            res.status(200).json({ message: 'User roles unchanged' });
-            return;
-        }
+    // 4. Apply role update and invalidate existing sessions
+    const updateQuery = `UPDATE users SET roles = ?, token_version = token_version + 1 WHERE id = ?`;
+    await dbRun(updateQuery, [newRoles, target_id]);
 
-        const currentRoles = targetRow.roles.split(',');
-        const proposedRoles = newRoles.split(',');
-
-        const losingAdminRole = currentRoles.includes('Administrator') && !proposedRoles.includes('Administrator');
-        const losingDriverRole = currentRoles.includes('Driver') && !proposedRoles.includes('Driver');
-        const losingPassengerRole = currentRoles.includes('Passenger') && !proposedRoles.includes('Passenger');
-
-        if (target_id === req.user?.id && losingAdminRole) {
-            res.status(400).json({ error: 'Administrators cannot remove their own Administrator role' });
-            return;
-        }
-
-        // if losing Driver role, verify no active/future rides exist
-        const checkDriverStep = () => {
-            if (losingDriverRole) {
-                const checkDriverRides = `
-                    SELECT COUNT(*) as count FROM rides
-                    WHERE driver_id = ? AND status NOT IN ('finished', 'cancelled')
-                `;
-
-                db.get(checkDriverRides, [target_id], (err, row: { count: number }) => {
-                    if (err) {
-                        res.status(500).json({ error: 'Database error during driver validation' });
-                        return;
-                    }
-
-                    if (row.count > 0) {
-                        res.status(400).json({ 
-                            error: 'Cannot remove Driver role while user has active or scheduled future rides' 
-                        });
-                        return;
-                    }
-
-                    checkPassengerStep();
-                });
-            } else {
-                checkPassengerStep();
-            }
-        };
-        
-        // if losing Passenger role, verify no active/future bookings exist
-        const checkPassengerStep = () => {
-            if (losingPassengerRole) {
-                const checkPassengerBookings = `
-                    SELECT COUNT(*) as count FROM bookings b
-                    JOIN rides r ON b.ride_id = r.id
-                    WHERE b.passenger_id = ?
-                    AND b.status NOT IN ('rejected', 'cancelled')
-                    AND r.status NOT IN ('finished', 'cancelled')
-                `;
-
-                db.get(checkPassengerBookings, [target_id], (err, row: { count: number}) => {
-                    if (err) {
-                        res.status(500).json({ error: 'Database error during passenger validation' });
-                        return;
-                    }
-
-                    if (row.count > 0) {
-                        res.status(400).json({ 
-                            error: 'Cannot remove Passenger role while user has active or upcoming ride bookings' 
-                        });
-                        return;
-                    }
-
-                    applyRoleUpdate();
-                });
-            } else {
-                applyRoleUpdate();
-            }
-        };
-
-        const applyRoleUpdate = () => {
-            const updateQuery = `UPDATE users SET roles = ?, token_version = token_version + 1 WHERE id = ?`;
-            
-            db.run(updateQuery, [newRoles, target_id], (err) => {
-                if (err) {
-                    res.status(500).json({ error: 'Failed to update user roles' });
-                    return;
-                }
-
-                res.status(200).json({ message: 'User roles updated successfully' });
-            });
-        };
-
-        checkDriverStep();
-    });
+    res.status(200).json({ message: 'User roles updated successfully' });
 };

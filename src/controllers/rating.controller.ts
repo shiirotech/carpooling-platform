@@ -1,83 +1,69 @@
 import { Request, Response } from 'express';
 import { AuthRequest } from '../middleware/auth.middleware.js';
-import db from '../db/database.js';
+import { dbAll, dbGet, dbRun } from '../db/query.js';
+import { RatingWithDetails } from '../models/rating.model.js';
 import { CreateRatingBody, ReadRatingsQuery } from '../schemas/rating.schema.js';
+import { AppError } from '../utils/app-error.js';
 
 /*
- * Passenger rates the driver after a ride is finished (1 to 5, optional comment).
+ * Passenger rates the driver after a ride is finished (1 to 5 and optional comment).
  * Only passengers with an accepted booking can rate and only once per ride.
  */
-export const createRating = (req: AuthRequest, res: Response): void => {
+export const createRating = async (req: AuthRequest, res: Response): Promise<void> => {
     const passenger_id = req.user?.id;
     const { ride_id, value, comment } = req.body as CreateRatingBody;
 
     // 1. Fetch ride to verify it exists and is finished
     const getRideQuery = `SELECT id, driver_id, status FROM rides WHERE id = ?`;
+    const ride = await dbGet<{ id: number; driver_id: number; status: string }>(getRideQuery, [ride_id]);
 
-    db.get(getRideQuery, [ride_id], (err, ride: { id: number; driver_id: number; status: string }) => {
-        if (err) {
-            res.status(500).json({ error: 'Database error while verifying ride' });
-            return;
+    if (!ride) {
+        throw new AppError(404, 'Ride not found');
+    }
+
+    if (ride.driver_id === passenger_id) {
+        throw new AppError(400, 'Drivers cannot rate themselves');
+    }
+
+    if (ride.status !== 'finished') {
+        throw new AppError(400, 'You can only rate a driver after the ride is finished');
+    }
+
+    // 2. Verify passenger had an accepted booking for this ride
+    const checkBookingQuery = `
+        SELECT id FROM bookings 
+        WHERE ride_id = ? AND passenger_id = ? AND status = 'accepted'
+    `;
+    const booking = await dbGet<{ id: number }>(checkBookingQuery, [ride_id, passenger_id]);
+
+    if (!booking) {
+        throw new AppError(403, 'Only passengers with an accepted booking for this ride can rate the driver');
+    }
+
+    // 3. Insert rating: UNIQUE(ride_id, passenger_id) enforces once-per-ride limit
+    const insertRatingQuery = `
+        INSERT INTO ratings (value, comment, ride_id, passenger_id, driver_id)
+        VALUES (?, ?, ?, ?, ?)
+    `;
+
+    let lastID: number;
+    try {
+        const result = await dbRun(insertRatingQuery, [value, comment, ride_id, passenger_id, ride.driver_id]);
+        lastID = result.lastID;
+    } catch (err) {
+        if (err instanceof Error && err.message.includes('UNIQUE')) {
+            throw new AppError(409, 'You have already rated the driver for this ride');
         }
+        throw err;
+    }
 
-        if (!ride) {
-            res.status(404).json({ error: 'Ride not found' });
-            return;
-        }
-
-        if (ride.driver_id === passenger_id) {
-            res.status(400).json({ error: 'Drivers cannot rate themselves' });
-            return;
-        }
-
-        if (ride.status !== 'finished') {
-            res.status(400).json({ error: 'You can only rate a driver after the ride is finished' });
-            return;
-        }
-
-        // 2. Verify passenger had an accepted booking for this ride
-        const checkBookingQuery = `
-            SELECT id FROM bookings 
-            WHERE ride_id = ? AND passenger_id = ? AND status = 'accepted'
-        `;
-
-        db.get(checkBookingQuery, [ride_id, passenger_id], (bErr, booking) => {
-            if (bErr) {
-                res.status(500).json({ error: 'Database error while verifying booking' });
-                return;
-            }
-
-            if (!booking) {
-                res.status(403).json({ error: 'Only passengers with an accepted booking for this ride can rate the driver' });
-                return;
-            }
-
-            // 3. Insert rating [UNIQUE(ride_id, passenger_id) enforces once-per-ride limit]
-            const insertRatingQuery = `
-                INSERT INTO ratings (value, comment, ride_id, passenger_id, driver_id)
-                VALUES (?, ?, ?, ?, ?)
-            `;
-
-            db.run(insertRatingQuery, [value, comment, ride_id, passenger_id, ride.driver_id], function (insertErr) {
-                if (insertErr) {
-                    if (insertErr.message.includes('UNIQUE')) {
-                        res.status(409).json({ error: 'You have already rated the driver for this ride' });
-                    } else {
-                        res.status(500).json({ error: 'Failed to submit rating' });
-                    }
-                    return;
-                }
-
-                res.status(201).json({
-                    message: 'Rating submitted successfully',
-                    rating_id: this.lastID,
-                    value,
-                    comment,
-                    ride_id,
-                    driver_id: ride.driver_id
-                });
-            });
-        });
+    res.status(201).json({
+        message: 'Rating submitted successfully',
+        rating_id: lastID,
+        value,
+        comment,
+        ride_id,
+        driver_id: ride.driver_id
     });
 };
 
@@ -85,7 +71,7 @@ export const createRating = (req: AuthRequest, res: Response): void => {
  * Retrieve ratings (publicly readable, supports optional ?driver_id= and ?ride_id= filters).
  * Also returns summary statistics (average_rating and total_ratings) for the matching scope.
  */
-export const readRatings = (_req: Request, res: Response): void => {
+export const readRatings = async (_req: Request, res: Response): Promise<void> => {
     const { driver_id: driverId, ride_id: rideId } = res.locals.validated.query as ReadRatingsQuery;
 
     let whereClause = `WHERE 1=1`;
@@ -109,67 +95,50 @@ export const readRatings = (_req: Request, res: Response): void => {
         ${whereClause}
     `;
 
-    db.get(summaryQuery, params, (sumErr, summary: { total_ratings: number; average_rating: number | null }) => {
-        if (sumErr) {
-            res.status(500).json({ error: 'Database error while summarizing ratings' });
-            return;
-        }
+    const summary = await dbGet<{ total_ratings: number; average_rating: number | null }>(summaryQuery, params);
 
-        const listQuery = `
-            SELECT 
-                rt.id,
-                rt.value,
-                rt.comment,
-                rt.ride_id,
-                rt.passenger_id,
-                rt.driver_id,
-                p.name AS passenger_name,
-                d.name AS driver_name,
-                r.origin,
-                r.destination,
-                r.departure
-            FROM ratings rt
-            JOIN users p ON rt.passenger_id = p.id
-            JOIN users d ON rt.driver_id = d.id
-            JOIN rides r ON rt.ride_id = r.id
-            ${whereClause}
-            ORDER BY rt.id DESC
-        `;
+    const listQuery = `
+        SELECT 
+            rt.id,
+            rt.value,
+            rt.comment,
+            rt.ride_id,
+            rt.passenger_id,
+            rt.driver_id,
+            p.name AS passenger_name,
+            d.name AS driver_name,
+            r.origin,
+            r.destination,
+            r.departure
+        FROM ratings rt
+        JOIN users p ON rt.passenger_id = p.id
+        JOIN users d ON rt.driver_id = d.id
+        JOIN rides r ON rt.ride_id = r.id
+        ${whereClause}
+        ORDER BY rt.id DESC
+    `;
 
-        db.all(listQuery, params, (err, ratings: any[]) => {
-            if (err) {
-                res.status(500).json({ error: 'Database error while retrieving ratings' });
-                return;
-            }
+    const ratings = await dbAll<RatingWithDetails>(listQuery, params);
 
-            res.status(200).json({
-                summary: {
-                    total_ratings: summary ? summary.total_ratings : 0,
-                    average_rating: summary ? summary.average_rating : null
-                },
-                ratings
-            });
-        });
+    res.status(200).json({
+        summary: {
+            total_ratings: summary ? summary.total_ratings : 0,
+            average_rating: summary ? summary.average_rating : null
+        },
+        ratings
     });
 };
 
 // admin
-export const deleteRating = (_req: AuthRequest, res: Response): void => {
+export const deleteRating = async (_req: AuthRequest, res: Response): Promise<void> => {
     const { id: rating_id } = res.locals.validated.params as { id: number };
 
     const deleteQuery = `DELETE FROM ratings WHERE id = ?`;
+    const { changes } = await dbRun(deleteQuery, [rating_id]);
 
-    db.run(deleteQuery, [rating_id], function (err) {
-        if (err) {
-            res.status(500).json({ error: 'Failed to delete rating' });
-            return;
-        }
+    if (changes === 0) {
+        throw new AppError(404, 'Rating not found');
+    }
 
-        if (this.changes === 0) {
-            res.status(404).json({ error: 'Rating not found' });
-            return;
-        }
-
-        res.status(200).json({ message: 'Rating removed successfully' });
-    });
+    res.status(200).json({ message: 'Rating removed successfully' });
 };

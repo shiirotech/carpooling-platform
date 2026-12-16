@@ -1,6 +1,6 @@
 import { Request, Response } from 'express';
 import { AuthRequest } from '../middleware/auth.middleware.js';
-import db from '../db/database.js';
+import { dbAll, dbGet, dbRun } from '../db/query.js';
 import {
     CreateRideBody,
     SearchRidesQuery,
@@ -8,74 +8,57 @@ import {
     ReadDriverRidesQuery,
     UpdateRideStatusBody
 } from '../schemas/ride.schema.js';
+import { AppError } from '../utils/app-error.js';
+import { logAudit } from '../utils/audit-log.js';
 
-export const createRide = (req: AuthRequest, res: Response): void => {
+export const createRide = async (req: AuthRequest, res: Response): Promise<void> => {
     const driver_id = req.user?.id;
     const { vehicle_id, origin, destination, departure, price, seats_offered } = req.body as CreateRideBody;
 
-    // Check vehicle ownership, active status and capacity
+    // 1. Check vehicle ownership, active status and capacity
     const getVehicleQuery = `SELECT seats FROM vehicles WHERE id = ? AND user_id = ? AND is_deleted = 0`;
+    const vehicle = await dbGet<{ seats: number }>(getVehicleQuery, [vehicle_id, driver_id]);
 
-    db.get(getVehicleQuery, [vehicle_id, driver_id], (err, vehicle: { seats: number }) => {
-        if (err) {
-            res.status(500).json({ error: 'Database error while verifying vehicle' });
-            return;
-        }
+    if (!vehicle) {
+        throw new AppError(404, 'Vehicle not found or you do not have permission to use it');
+    }
 
-        if (!vehicle) {
-            res.status(404).json({ error: 'Vehicle not found or you do not have permission to use it' });
-            return;
-        }
+    const maxPassengerSeats = vehicle.seats - 1;
 
-        const maxPassengerSeats = vehicle.seats - 1;
-
-        if (seats_offered > maxPassengerSeats) {
-            res.status(400).json({ 
-                error: `Vehicle capacity exceeded. This vehicle can offer a maximum of ${maxPassengerSeats} passenger seat(s)` 
-            });
-            return;
-        }
-
-        // Insert the new ride safely
-        const insertRideQuery = `
-            INSERT INTO rides (driver_id, vehicle_id, origin, destination, departure, price, seats_offered, status) 
-            VALUES (?, ?, ?, ?, ?, ?, ?, 'open')
-        `;
-
-        db.run(
-            insertRideQuery, 
-            [driver_id, vehicle_id, origin, destination, departure, price, seats_offered], 
-            function (err) {
-                if (err) {
-                    res.status(500).json({ error: 'Failed to publish the ride' });
-                    return;
-                }
-
-                const rideId = this.lastID;
-
-                // log
-                const auditQuery = `
-                    INSERT INTO audit_logs (entity_type, entity_id, old_status, new_status, changed_by_id)
-                    VALUES ('Ride', ?, NULL, 'open', ?)
-                `;
-
-                db.run(auditQuery, [rideId, driver_id], (auditErr) => {
-                    if (auditErr) {
-                        res.status(500).json({ error: 'Ride published, but failed to write audit log' });
-                        return;
-                    }
-
-                    res.status(201).json({ 
-                        message: 'Ride published successfully', 
-                        ride_id: rideId 
-                    });
-                });
-            }
+    if (seats_offered > maxPassengerSeats) {
+        throw new AppError(
+            400,
+            `Vehicle capacity exceeded. This vehicle can offer a maximum of ${maxPassengerSeats} passenger seat(s)`
         );
+    }
+
+    // 2. Insert the new ride
+    const insertRideQuery = `
+        INSERT INTO rides (driver_id, vehicle_id, origin, destination, departure, price, seats_offered, status) 
+        VALUES (?, ?, ?, ?, ?, ?, ?, 'open')
+    `;
+
+    const { lastID: rideId } = await dbRun(
+        insertRideQuery,
+        [driver_id, vehicle_id, origin, destination, departure, price, seats_offered]
+    );
+
+    // 3. Log ride creation
+    await logAudit({
+        entity_type: 'Ride',
+        entity_id: rideId,
+        old_status: null,
+        new_status: 'open',
+        changed_by_id: driver_id!
+    });
+
+    res.status(201).json({
+        message: 'Ride published successfully',
+        ride_id: rideId
     });
 };
 
-export const searchRides = (_req: Request, res: Response): void => {
+export const searchRides = async (_req: Request, res: Response): Promise<void> => {
     const {
         origin,
         destination,
@@ -145,56 +128,45 @@ export const searchRides = (_req: Request, res: Response): void => {
         ${whereClause}
     `;
 
-    db.get(countQuery, filterParams, (countErr, countRow: { total: number }) => {
-        if (countErr) {
-            res.status(500).json({ error: 'Database error while counting rides' });
-            return;
+    const countRow = await dbGet<{ total: number }>(countQuery, filterParams);
+    const total = countRow ? countRow.total : 0;
+    const totalPages = Math.ceil(total / limit);
+
+    // 2. Fetch paginated, sorted ride records with derived free_seats and driver rating
+    const dataQuery = `
+        SELECT 
+            r.id, 
+            r.origin, 
+            r.destination, 
+            r.departure, 
+            r.price, 
+            r.seats_offered, 
+            r.status,
+            u.name AS driver_name,
+            (SELECT ROUND(AVG(rt.value), 2) FROM ratings rt WHERE rt.driver_id = r.driver_id) AS driver_avg_rating,
+            (r.seats_offered - (SELECT IFNULL(SUM(b.seats), 0) FROM bookings b WHERE b.ride_id = r.id AND b.status = 'accepted')) AS free_seats
+        FROM rides r
+        JOIN users u ON r.driver_id = u.id
+        ${whereClause}
+        ORDER BY ${orderByColumn} ${orderDirection}
+        LIMIT ? OFFSET ?
+    `;
+
+    const rides = await dbAll(dataQuery, [...filterParams, limit, offset]);
+
+    res.status(200).json({
+        data: rides,
+        pagination: {
+            total,
+            page,
+            limit,
+            totalPages
         }
-
-        const total = countRow ? countRow.total : 0;
-        const totalPages = Math.ceil(total / limit);
-
-        // 2. Fetch paginated, sorted ride records with derived free_seats and driver rating
-        const dataQuery = `
-            SELECT 
-                r.id, 
-                r.origin, 
-                r.destination, 
-                r.departure, 
-                r.price, 
-                r.seats_offered, 
-                r.status,
-                u.name AS driver_name,
-                (SELECT ROUND(AVG(rt.value), 2) FROM ratings rt WHERE rt.driver_id = r.driver_id) AS driver_avg_rating,
-                (r.seats_offered - (SELECT IFNULL(SUM(b.seats), 0) FROM bookings b WHERE b.ride_id = r.id AND b.status = 'accepted')) AS free_seats
-            FROM rides r
-            JOIN users u ON r.driver_id = u.id
-            ${whereClause}
-            ORDER BY ${orderByColumn} ${orderDirection}
-            LIMIT ? OFFSET ?
-        `;
-
-        db.all(dataQuery, [...filterParams, limit, offset], (err, rides: any[]) => {
-            if (err) {
-                res.status(500).json({ error: 'Database error while searching for rides' });
-                return;
-            }
-
-            res.status(200).json({
-                data: rides,
-                pagination: {
-                    total,
-                    page,
-                    limit,
-                    totalPages
-                }
-            });
-        });
     });
 };
 
 // Administrator views all rides regardless of status or departure time (with optional filtering & pagination)
-export const readAllRides = (_req: AuthRequest, res: Response): void => {
+export const readAllRides = async (_req: AuthRequest, res: Response): Promise<void> => {
     const {
         status,
         driver_id: driverId,
@@ -217,62 +189,52 @@ export const readAllRides = (_req: AuthRequest, res: Response): void => {
 
     const offset = (page - 1) * limit;
 
+    // 1. Count total matching rides for pagination metadata
     const countQuery = `SELECT COUNT(*) AS total FROM rides r ${whereClause}`;
+    const countRow = await dbGet<{ total: number }>(countQuery, filterParams);
+    const total = countRow ? countRow.total : 0;
+    const totalPages = Math.ceil(total / limit);
 
-    db.get(countQuery, filterParams, (countErr, countRow: { total: number }) => {
-        if (countErr) {
-            res.status(500).json({ error: 'Database error while counting rides' });
-            return;
+    // 2. Fetch paginated ride records with driver and vehicle details
+    const dataQuery = `
+        SELECT
+            r.id,
+            r.origin,
+            r.destination,
+            r.departure,
+            r.price,
+            r.seats_offered,
+            r.status,
+            r.driver_id,
+            u.name AS driver_name,
+            u.email AS driver_email,
+            r.vehicle_id,
+            v.make AS vehicle_make,
+            v.model AS vehicle_model,
+            v.plate_number AS vehicle_plate,
+            (r.seats_offered - (SELECT IFNULL(SUM(b.seats), 0) FROM bookings b WHERE b.ride_id = r.id AND b.status = 'accepted')) AS free_seats
+        FROM rides r
+        JOIN users u ON r.driver_id = u.id
+        JOIN vehicles v ON r.vehicle_id = v.id
+        ${whereClause}
+        ORDER BY r.departure DESC
+        LIMIT ? OFFSET ?
+    `;
+
+    const rides = await dbAll(dataQuery, [...filterParams, limit, offset]);
+
+    res.status(200).json({
+        data: rides,
+        pagination: {
+            total,
+            page,
+            limit,
+            totalPages
         }
-
-        const total = countRow ? countRow.total : 0;
-        const totalPages = Math.ceil(total / limit);
-
-        const dataQuery = `
-            SELECT
-                r.id,
-                r.origin,
-                r.destination,
-                r.departure,
-                r.price,
-                r.seats_offered,
-                r.status,
-                r.driver_id,
-                u.name AS driver_name,
-                u.email AS driver_email,
-                r.vehicle_id,
-                v.make AS vehicle_make,
-                v.model AS vehicle_model,
-                v.plate_number AS vehicle_plate,
-                (r.seats_offered - (SELECT IFNULL(SUM(b.seats), 0) FROM bookings b WHERE b.ride_id = r.id AND b.status = 'accepted')) AS free_seats
-            FROM rides r
-            JOIN users u ON r.driver_id = u.id
-            JOIN vehicles v ON r.vehicle_id = v.id
-            ${whereClause}
-            ORDER BY r.departure DESC
-            LIMIT ? OFFSET ?
-        `;
-
-        db.all(dataQuery, [...filterParams, limit, offset], (err, rides: any[]) => {
-            if (err) {
-                res.status(500).json({ error: 'Database error while retrieving rides' });
-                return;
-            }
-
-            res.status(200).json({
-                data: rides,
-                pagination: {
-                    total,
-                    page,
-                    limit,
-                    totalPages
-                }
-            });
-        });
     });
 };
 
-export const readDriverRides = (req: AuthRequest, res: Response): void => {
+export const readDriverRides = async (req: AuthRequest, res: Response): Promise<void> => {
     const driver_id = req.user?.id;
     const { status: statusFilter } = res.locals.validated.query as ReadDriverRidesQuery;
 
@@ -304,64 +266,54 @@ export const readDriverRides = (req: AuthRequest, res: Response): void => {
 
     ridesQuery += ` ORDER BY r.departure DESC`;
 
-    db.all(ridesQuery, params, (err, rides: any[]) => {
-        if (err) {
-            res.status(500).json({ error: 'Database error while retrieving driver rides' });
-            return;
+    const rides = await dbAll<{ id: number; [key: string]: unknown }>(ridesQuery, params);
+
+    if (rides.length === 0) {
+        res.status(200).json([]);
+        return;
+    }
+
+    let bookingsQuery = `
+        SELECT
+            b.id,
+            b.seats,
+            b.status,
+            b.created_at,
+            b.ride_id,
+            b.passenger_id,
+            u.name AS passenger_name,
+            u.email AS passenger_email
+        FROM bookings b
+        JOIN rides r ON b.ride_id = r.id
+        JOIN users u ON b.passenger_id = u.id
+        WHERE r.driver_id = ?
+    `;
+
+    if (statusFilter) {
+        bookingsQuery += ` AND r.status = ?`;
+    }
+
+    bookingsQuery += ` ORDER BY b.created_at DESC`;
+
+    const bookings = await dbAll<{ ride_id: number; [key: string]: unknown }>(bookingsQuery, params);
+
+    const bookingsByRideId: Record<number, typeof bookings> = {};
+    for (const booking of bookings) {
+        if (!bookingsByRideId[booking.ride_id]) {
+            bookingsByRideId[booking.ride_id] = [];
         }
+        bookingsByRideId[booking.ride_id].push(booking);
+    }
 
-        if (rides.length === 0) {
-            res.status(200).json([]);
-            return;
-        }
+    const ridesWithBookings = rides.map((ride) => ({
+        ...ride,
+        bookings: bookingsByRideId[ride.id] || []
+    }));
 
-        let bookingsQuery = `
-            SELECT
-                b.id,
-                b.seats,
-                b.status,
-                b.created_at,
-                b.ride_id,
-                b.passenger_id,
-                u.name AS passenger_name,
-                u.email AS passenger_email
-            FROM bookings b
-            JOIN rides r ON b.ride_id = r.id
-            JOIN users u ON b.passenger_id = u.id
-            WHERE r.driver_id = ?
-        `;
-
-        if (statusFilter) {
-            bookingsQuery += ` AND r.status = ?`;
-        }
-
-        bookingsQuery += ` ORDER BY b.created_at DESC`;
-
-        db.all(bookingsQuery, params, (bErr, bookings: any[]) => {
-            if (bErr) {
-                res.status(500).json({ error: 'Database error while retrieving bookings for driver rides' });
-                return;
-            }
-
-            const bookingsByRideId: Record<number, any[]> = {};
-            for (const booking of bookings) {
-                if (!bookingsByRideId[booking.ride_id]) {
-                    bookingsByRideId[booking.ride_id] = [];
-                }
-                bookingsByRideId[booking.ride_id].push(booking);
-            }
-
-            const ridesWithBookings = rides.map((ride) => ({
-                ...ride,
-                bookings: bookingsByRideId[ride.id] || []
-            }));
-
-            res.status(200).json(ridesWithBookings);
-        });
-    });
+    res.status(200).json(ridesWithBookings);
 };
 
-export const readRideById = (_req: Request, res: Response): void => {
+export const readRideById = async (_req: Request, res: Response): Promise<void> => {
     const { id: ride_id } = res.locals.validated.params as { id: number };
 
     const query = `
@@ -386,22 +338,16 @@ export const readRideById = (_req: Request, res: Response): void => {
         WHERE r.id = ?
     `;
 
-    db.get(query, [ride_id], (err, ride) => {
-        if (err) {
-            res.status(500).json({ error: 'Database error while fetching ride details' });
-            return;
-        }
+    const ride = await dbGet(query, [ride_id]);
 
-        if (!ride) {
-            res.status(404).json({ error: 'Ride not found' });
-            return;
-        }
+    if (!ride) {
+        throw new AppError(404, 'Ride not found');
+    }
 
-        res.status(200).json(ride);
-    });
+    res.status(200).json(ride);
 };
 
-export const updateRideStatus = (req: AuthRequest, res: Response): void => {
+export const updateRideStatus = async (req: AuthRequest, res: Response): Promise<void> => {
     const { id: ride_id } = res.locals.validated.params as { id: number };
     const user_id = req.user?.id;
     const isAdmin = req.user?.roles === 'Administrator';
@@ -409,134 +355,80 @@ export const updateRideStatus = (req: AuthRequest, res: Response): void => {
 
     // Admins can only cancel rides (not depart or finish on behalf of drivers)
     if (isAdmin && status !== 'cancelled') {
-        res.status(400).json({ error: 'Administrators can only cancel rides' });
-        return;
+        throw new AppError(400, 'Administrators can only cancel rides');
     }
 
-    // Fetch current ride status and driver_id
+    // 1. Fetch current ride status and driver_id
     const getRideQuery = `SELECT id, driver_id, status FROM rides WHERE id = ?`;
+    const ride = await dbGet<{ id: number; driver_id: number; status: string }>(getRideQuery, [ride_id]);
 
-    db.get(getRideQuery, [ride_id], (err, ride: { id: number; driver_id: number; status: string }) => {
-        if (err) {
-            res.status(500).json({ error: 'Database error while verifying ride' });
-            return;
-        }
+    if (!ride) {
+        throw new AppError(404, 'Ride not found');
+    }
 
-        if (!ride) {
-            res.status(404).json({ error: 'Ride not found' });
-            return;
-        }
+    // Non-admins must own the ride
+    if (!isAdmin && ride.driver_id !== user_id) {
+        throw new AppError(403, 'Access denied. You can only update your own rides');
+    }
 
-        // Non-admins must own the ride
-        if (!isAdmin && ride.driver_id !== user_id) {
-            res.status(403).json({ error: 'Access denied. You can only update your own rides' });
-            return;
-        }
+    const currentStatus = ride.status;
 
-        const currentStatus = ride.status;
+    // Prevent changing terminal states (dead ends)
+    if (currentStatus === 'cancelled' || currentStatus === 'finished') {
+        throw new AppError(400, `Ride is already ${currentStatus} and cannot be changed further`);
+    }
 
-        // Prevent changing terminal states (dead ends)
-        if (currentStatus === 'cancelled' || currentStatus === 'finished') {
-            res.status(400).json({ error: `Ride is already ${currentStatus} and cannot be changed further` });
-            return;
-        }
+    // Enforce chronological order for drivers
+    if (status === 'finished' && currentStatus !== 'departed') {
+        throw new AppError(400, 'Ride must be marked as departed before it can be finished');
+    }
 
-        // Enforce chronological order for drivers
-        if (status === 'finished' && currentStatus !== 'departed') {
-            res.status(400).json({ error: 'Ride must be marked as departed before it can be finished' });
-            return;
-        }
+    if (status === 'departed' && currentStatus === 'departed') {
+        throw new AppError(400, 'Ride has already departed');
+    }
 
-        if (status === 'departed' && currentStatus === 'departed') {
-            res.status(400).json({ error: 'Ride has already departed' });
-            return;
-        }
+    if (status === 'cancelled' && currentStatus === 'departed') {
+        throw new AppError(400, 'Cannot cancel a ride that has already departed');
+    }
 
-        if (status === 'cancelled' && currentStatus === 'departed') {
-            res.status(400).json({ error: 'Cannot cancel a ride that has already departed' });
-            return;
-        }
+    // 2. Update ride status and write audit log
+    const updateQuery = `UPDATE rides SET status = ? WHERE id = ?`;
+    await dbRun(updateQuery, [status, ride_id]);
 
-        // update
-        const updateQuery = `UPDATE rides SET status = ? WHERE id = ?`;
-
-        db.run(updateQuery, [status, ride_id], function(updateErr) {
-            if (updateErr) {
-                res.status(500).json({ error: 'Failed to update ride status' });
-                return;
-            }
-
-            // log
-            const insertRideAuditQuery = `
-                INSERT INTO audit_logs (entity_type, entity_id, old_status, new_status, changed_by_id)
-                VALUES ('Ride', ?, ?, ?, ?)
-            `;
-
-            db.run(insertRideAuditQuery, [ride_id, currentStatus, status, user_id], (auditErr) => {
-                if (auditErr) {
-                    res.status(500).json({ error: 'Ride status updated, but failed to write audit log' });
-                    return;
-                }
-
-                if (status !== 'cancelled') {
-                    res.status(200).json({ message: `Ride successfully transitioned to ${status}` });
-                    return;
-                }
-
-                // If ride is cancelled, we need to apply cancellation to all pending/accepted bookings and write audit logs
-                const getActiveBookingsQuery = `
-                    SELECT id, status FROM bookings 
-                    WHERE ride_id = ? AND status IN ('pending', 'accepted')
-                `;
-
-                db.all(getActiveBookingsQuery, [ride_id], (bErr, activeBookings: { id: number; status: string }[]) => {
-                    if (bErr) {
-                        res.status(500).json({ error: 'Ride cancelled, but failed to retrieve bookings for cascade cancellation' });
-                        return;
-                    }
-
-                    if (!activeBookings || activeBookings.length === 0) {
-                        res.status(200).json({ message: `Ride successfully transitioned to ${status}` });
-                        return;
-                    }
-
-                    const cancelBookingsQuery = `
-                        UPDATE bookings SET status = 'cancelled' 
-                        WHERE ride_id = ? AND status IN ('pending', 'accepted')
-                    `;
-
-                    db.run(cancelBookingsQuery, [ride_id], function(cErr) {
-                        if (cErr) {
-                            res.status(500).json({ error: 'Ride cancelled, but failed to cancel associated bookings' });
-                            return;
-                        }
-
-                        // log
-                        const insertBookingAuditQuery = `
-                            INSERT INTO audit_logs (entity_type, entity_id, old_status, new_status, changed_by_id)
-                            VALUES ('Booking', ?, ?, 'cancelled', ?)
-                        `;
-
-                        let pending = activeBookings.length;
-                        let failed = false;
-
-                        for (const b of activeBookings) {
-                            db.run(insertBookingAuditQuery, [b.id, b.status, user_id], (bAuditErr) => {
-                                if (bAuditErr) {
-                                    failed = true;
-                                }
-                                if (--pending === 0) {
-                                    if (failed) {
-                                        res.status(500).json({ error: 'Bookings cancelled, but failed to write some audit logs' });
-                                    } else {
-                                        res.status(200).json({ message: `Ride successfully transitioned to ${status}` });
-                                    }
-                                }
-                            });
-                        }
-                    });
-                });
-            });
-        });
+    await logAudit({
+        entity_type: 'Ride',
+        entity_id: ride_id,
+        old_status: currentStatus,
+        new_status: status,
+        changed_by_id: user_id!
     });
+
+    // 3. If ride is cancelled, cascade cancellation to all pending/accepted bookings and write audit logs
+    if (status === 'cancelled') {
+        const getActiveBookingsQuery = `
+            SELECT id, status FROM bookings 
+            WHERE ride_id = ? AND status IN ('pending', 'accepted')
+        `;
+        const activeBookings = await dbAll<{ id: number; status: string }>(getActiveBookingsQuery, [ride_id]);
+
+        if (activeBookings.length > 0) {
+            const cancelBookingsQuery = `
+                UPDATE bookings SET status = 'cancelled' 
+                WHERE ride_id = ? AND status IN ('pending', 'accepted')
+            `;
+            await dbRun(cancelBookingsQuery, [ride_id]);
+
+            for (const booking of activeBookings) {
+                await logAudit({
+                    entity_type: 'Booking',
+                    entity_id: booking.id,
+                    old_status: booking.status,
+                    new_status: 'cancelled',
+                    changed_by_id: user_id!
+                });
+            }
+        }
+    }
+
+    res.status(200).json({ message: `Ride successfully transitioned to ${status}` });
 };

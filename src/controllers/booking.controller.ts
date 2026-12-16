@@ -1,13 +1,15 @@
 import { Response } from 'express';
 import { AuthRequest } from '../middleware/auth.middleware.js';
-import db from '../db/database.js';
+import { dbAll, dbGet, dbRun } from '../db/query.js';
 import { CreateBookingBody, RespondToBookingBody } from '../schemas/booking.schema.js';
+import { AppError } from '../utils/app-error.js';
+import { logAudit } from '../utils/audit-log.js';
 
 /*
  * Passenger creates a booking request for an open ride.
  * Checks capacity, departure time and prevents drivers from booking own rides.
  */
-export const createBooking = (req: AuthRequest, res: Response): void => {
+export const createBooking = async (req: AuthRequest, res: Response): Promise<void> => {
     const passenger_id = req.user?.id;
     const { ride_id, seats } = req.body as CreateBookingBody;
 
@@ -17,110 +19,76 @@ export const createBooking = (req: AuthRequest, res: Response): void => {
         FROM rides 
         WHERE id = ?
     `;
+    const ride = await dbGet<{
+        id: number;
+        driver_id: number;
+        seats_offered: number;
+        status: string;
+        departure: string;
+    }>(getRideQuery, [ride_id]);
 
-    db.get(getRideQuery, [ride_id], (err, ride: { id: number; driver_id: number; seats_offered: number; status: string; departure: string }) => {
-        if (err) {
-            res.status(500).json({ error: 'Database error while checking ride' });
-            return;
-        }
+    if (!ride) {
+        throw new AppError(404, 'Ride not found');
+    }
 
-        if (!ride) {
-            res.status(404).json({ error: 'Ride not found' });
-            return;
-        }
+    if (ride.driver_id === passenger_id) {
+        throw new AppError(400, 'Drivers cannot book seats on their own rides');
+    }
 
-        if (ride.driver_id === passenger_id) {
-            res.status(400).json({ error: 'Drivers cannot book seats on their own rides' });
-            return;
-        }
+    if (ride.status !== 'open') {
+        throw new AppError(400, `Cannot book seats on a ride that is ${ride.status}`);
+    }
 
-        if (ride.status !== 'open') {
-            res.status(400).json({ error: `Cannot book seats on a ride that is ${ride.status}` });
-            return;
-        }
+    const departureDate = new Date(ride.departure);
+    if (isNaN(departureDate.getTime()) || departureDate <= new Date()) {
+        throw new AppError(400, 'Cannot book seats for past or departing rides');
+    }
 
-        const departureDate = new Date(ride.departure);
-        if (isNaN(departureDate.getTime()) || departureDate <= new Date()) {
-            res.status(400).json({ error: 'Cannot book seats for past or departing rides' });
-            return;
-        }
+    // 2. Prevent duplicate active/pending bookings from the same passenger
+    const checkExistingQuery = `
+        SELECT id FROM bookings 
+        WHERE ride_id = ? AND passenger_id = ? AND status IN ('pending', 'accepted')
+    `;
+    const existingBooking = await dbGet<{ id: number }>(checkExistingQuery, [ride_id, passenger_id]);
 
-        // 2. Prevent duplicate active/pending bookings from the same passenger
-        const checkExistingQuery = `
-            SELECT id FROM bookings 
-            WHERE ride_id = ? AND passenger_id = ? AND status IN ('pending', 'accepted')
-        `;
+    if (existingBooking) {
+        throw new AppError(400, 'You already have an active or pending booking for this ride');
+    }
 
-        db.get(checkExistingQuery, [ride_id, passenger_id], (err, existingBooking) => {
-            if (err) {
-                res.status(500).json({ error: 'Database error while checking existing bookings' });
-                return;
-            }
+    // 3. Check seat availability
+    const getAcceptedSeatsQuery = `
+        SELECT IFNULL(SUM(seats), 0) AS accepted_seats 
+        FROM bookings 
+        WHERE ride_id = ? AND status = 'accepted'
+    `;
+    const seatRow = await dbGet<{ accepted_seats: number }>(getAcceptedSeatsQuery, [ride_id]);
+    const availableSeats = ride.seats_offered - (seatRow ? seatRow.accepted_seats : 0);
 
-            if (existingBooking) {
-                res.status(400).json({ error: 'You already have an active or pending booking for this ride' });
-                return;
-            }
+    if (seats > availableSeats) {
+        throw new AppError(400, `Not enough free seats available. Only ${availableSeats} seat(s) remaining`);
+    }
 
-            // 3. Check seat availability
-            const getAcceptedSeatsQuery = `
-                SELECT IFNULL(SUM(seats), 0) AS accepted_seats 
-                FROM bookings 
-                WHERE ride_id = ? AND status = 'accepted'
-            `;
+    // 4. Insert booking with status 'pending' and write audit log
+    const insertBookingQuery = `
+        INSERT INTO bookings (ride_id, passenger_id, seats, status) 
+        VALUES (?, ?, ?, 'pending')
+    `;
+    const { lastID: bookingId } = await dbRun(insertBookingQuery, [ride_id, passenger_id, seats]);
 
-            db.get(getAcceptedSeatsQuery, [ride_id], (err, seatRow: { accepted_seats: number }) => {
-                if (err) {
-                    res.status(500).json({ error: 'Database error while checking available seats' });
-                    return;
-                }
+    await logAudit({
+        entity_type: 'Booking',
+        entity_id: bookingId,
+        old_status: null,
+        new_status: 'pending',
+        changed_by_id: passenger_id!
+    });
 
-                const availableSeats = ride.seats_offered - seatRow.accepted_seats;
-
-                if (seats > availableSeats) {
-                    res.status(400).json({ 
-                        error: `Not enough free seats available. Only ${availableSeats} seat(s) remaining` 
-                    });
-                    return;
-                }
-
-                // 4. Insert booking with status 'pending'
-                const insertBookingQuery = `
-                    INSERT INTO bookings (ride_id, passenger_id, seats, status) 
-                    VALUES (?, ?, ?, 'pending')
-                `;
-
-                db.run(insertBookingQuery, [ride_id, passenger_id, seats], function (err) {
-                    if (err) {
-                        res.status(500).json({ error: 'Failed to create booking' });
-                        return;
-                    }
-
-                    const bookingId = this.lastID;
-
-                    // log
-                    const auditQuery = `
-                        INSERT INTO audit_logs (entity_type, entity_id, old_status, new_status, changed_by_id)
-                        VALUES ('Booking', ?, NULL, 'pending', ?)
-                    `;
-
-                    db.run(auditQuery, [bookingId, passenger_id], (auditErr) => {
-                        if (auditErr) {
-                            res.status(500).json({ error: 'Booking created, but failed to write audit log' });
-                            return;
-                        }
-
-                        res.status(201).json({ 
-                            message: 'Booking request submitted successfully', 
-                            booking_id: bookingId,
-                            status: 'pending',
-                            seats,
-                            ride_id
-                        });
-                    });
-                });
-            });
-        });
+    res.status(201).json({
+        message: 'Booking request submitted successfully',
+        booking_id: bookingId,
+        status: 'pending',
+        seats,
+        ride_id
     });
 };
 
@@ -133,7 +101,7 @@ export const createBooking = (req: AuthRequest, res: Response): void => {
  *  - If ride is now fully occupied, automatically transitions ride status to 'full'
  *  - Records event in audit log
  */
-export const respondToBooking = (req: AuthRequest, res: Response): void => {
+export const respondToBooking = async (req: AuthRequest, res: Response): Promise<void> => {
     const driver_id = req.user?.id;
     const { id: booking_id } = res.locals.validated.params as { id: number };
     const { status } = req.body as RespondToBookingBody;
@@ -155,157 +123,123 @@ export const respondToBooking = (req: AuthRequest, res: Response): void => {
         WHERE b.id = ?
     `;
 
-    db.get(getBookingAndRideQuery, [booking_id], (err, row: any) => {
-        if (err) {
-            res.status(500).json({ error: 'Database error while retrieving booking details' });
-            return;
+    const row = await dbGet<{
+        booking_id: number;
+        requested_seats: number;
+        booking_status: string;
+        ride_id: number;
+        passenger_id: number;
+        driver_id: number;
+        seats_offered: number;
+        ride_status: string;
+        departure: string;
+    }>(getBookingAndRideQuery, [booking_id]);
+
+    if (!row) {
+        throw new AppError(404, 'Booking not found');
+    }
+
+    if (row.driver_id !== driver_id) {
+        throw new AppError(403, 'Access denied. Only the ride driver can respond to bookings');
+    }
+
+    if (row.booking_status !== 'pending') {
+        throw new AppError(400, `Booking has already been ${row.booking_status} and cannot be modified`);
+    }
+
+    if (['departed', 'finished', 'cancelled'].includes(row.ride_status)) {
+        throw new AppError(400, `Cannot process bookings for a ${row.ride_status} ride`);
+    }
+
+    // 2. Decision logic: rejecting
+    if (status === 'rejected') {
+        const rejectQuery = `UPDATE bookings SET status = 'rejected' WHERE id = ? AND status = 'pending'`;
+        const { changes } = await dbRun(rejectQuery, [booking_id]);
+
+        if (changes === 0) {
+            throw new AppError(400, 'Booking has already been processed and cannot be rejected');
         }
 
-        if (!row) {
-            res.status(404).json({ error: 'Booking not found' });
-            return;
-        }
-
-        if (row.driver_id !== driver_id) {
-            res.status(403).json({ error: 'Access denied. Only the ride driver can respond to bookings' });
-            return;
-        }
-
-        if (row.booking_status !== 'pending') {
-            res.status(400).json({ 
-                error: `Booking has already been ${row.booking_status} and cannot be modified` 
-            });
-            return;
-        }
-
-        if (['departed', 'finished', 'cancelled'].includes(row.ride_status)) {
-            res.status(400).json({ 
-                error: `Cannot process bookings for a ${row.ride_status} ride` 
-            });
-            return;
-        }
-
-        // 2. Decision logic: rejecting
-        if (status === 'rejected') {
-            const rejectQuery = `UPDATE bookings SET status = 'rejected' WHERE id = ? AND status = 'pending'`;
-
-            db.run(rejectQuery, [booking_id], function (err) {
-                if (err) {
-                    res.status(500).json({ error: 'Failed to reject booking' });
-                    return;
-                }
-
-                if (this.changes === 0) {
-                    res.status(400).json({ error: 'Booking has already been processed and cannot be rejected' });
-                    return;
-                }
-
-                // log
-                const auditQuery = `
-                    INSERT INTO audit_logs (entity_type, entity_id, old_status, new_status, changed_by_id)
-                    VALUES ('Booking', ?, 'pending', 'rejected', ?)
-                `;
-
-                db.run(auditQuery, [booking_id, driver_id], (auditErr) => {
-                    if (auditErr) {
-                        res.status(500).json({ error: 'Booking rejected, but failed to write audit log' });
-                        return;
-                    }
-
-                    res.status(200).json({ message: 'Booking rejected successfully' });
-                });
-            });
-            return;
-        }
-
-        // 3. Decision logic: accepting (atomic capacity check inside UPDATE to prevent overbooking race conditions)
-        const acceptQuery = `
-            UPDATE bookings
-            SET status = 'accepted'
-            WHERE id = ?
-              AND status = 'pending'
-              AND (
-                  SELECT r.seats_offered - IFNULL(
-                      (SELECT SUM(b2.seats) FROM bookings b2 WHERE b2.ride_id = r.id AND b2.status = 'accepted'),
-                      0
-                  )
-                  FROM rides r
-                  WHERE r.id = bookings.ride_id
-                    AND r.status = 'open'
-              ) >= bookings.seats
-        `;
-
-        db.run(acceptQuery, [booking_id], function (err) {
-            if (err) {
-                res.status(500).json({ error: 'Failed to accept booking' });
-                return;
-            }
-
-            if (this.changes === 0) {
-                res.status(400).json({
-                    error: 'Cannot accept booking: insufficient seats available or booking was already processed'
-                });
-                return;
-            }
-
-            // log
-            const bookingAuditQuery = `
-                INSERT INTO audit_logs (entity_type, entity_id, old_status, new_status, changed_by_id)
-                VALUES ('Booking', ?, 'pending', 'accepted', ?)
-            `;
-
-            db.run(bookingAuditQuery, [booking_id, driver_id], (auditErr) => {
-                if (auditErr) {
-                    res.status(500).json({ error: 'Booking accepted, but failed to write audit log' });
-                    return;
-                }
-
-                // 4. Automated state transition (atomic check against live accepted seats in SQLite)
-                const updateRideQuery = `
-                    UPDATE rides
-                    SET status = 'full'
-                    WHERE id = ?
-                      AND status = 'open'
-                      AND (
-                          SELECT IFNULL(SUM(seats), 0)
-                          FROM bookings
-                          WHERE ride_id = rides.id AND status = 'accepted'
-                      ) >= seats_offered
-                `;
-
-                db.run(updateRideQuery, [row.ride_id], function (rideErr) {
-                    if (rideErr) {
-                        res.status(500).json({ error: 'Booking accepted, but failed to update ride status to full' });
-                        return;
-                    }
-
-                    if (this.changes > 0) {
-                        // log
-                        const rideAuditQuery = `
-                            INSERT INTO audit_logs (entity_type, entity_id, old_status, new_status, changed_by_id)
-                            VALUES ('Ride', ?, 'open', 'full', ?)
-                        `;
-
-                        db.run(rideAuditQuery, [row.ride_id, driver_id], (rAuditErr) => {
-                            if (rAuditErr) {
-                                res.status(500).json({ error: 'Ride marked as full, but failed to write audit log' });
-                                return;
-                            }
-
-                            res.status(200).json({
-                                message: 'Booking accepted successfully. Ride is now full',
-                                ride_status: 'full'
-                            });
-                        });
-                    } else {
-                        res.status(200).json({
-                            message: 'Booking accepted successfully',
-                            ride_status: row.ride_status
-                        });
-                    }
-                });
-            });
+        await logAudit({
+            entity_type: 'Booking',
+            entity_id: booking_id,
+            old_status: 'pending',
+            new_status: 'rejected',
+            changed_by_id: driver_id!
         });
+
+        res.status(200).json({ message: 'Booking rejected successfully' });
+        return;
+    }
+
+    // 3. Decision logic: accepting (atomic capacity check inside UPDATE to prevent overbooking race conditions)
+    const acceptQuery = `
+        UPDATE bookings
+        SET status = 'accepted'
+        WHERE id = ?
+          AND status = 'pending'
+          AND (
+              SELECT r.seats_offered - IFNULL(
+                  (SELECT SUM(b2.seats) FROM bookings b2 WHERE b2.ride_id = r.id AND b2.status = 'accepted'),
+                  0
+              )
+              FROM rides r
+              WHERE r.id = bookings.ride_id
+                AND r.status = 'open'
+          ) >= bookings.seats
+    `;
+
+    const { changes: acceptChanges } = await dbRun(acceptQuery, [booking_id]);
+
+    if (acceptChanges === 0) {
+        throw new AppError(
+            400,
+            'Cannot accept booking: insufficient seats available or booking was already processed'
+        );
+    }
+
+    await logAudit({
+        entity_type: 'Booking',
+        entity_id: booking_id,
+        old_status: 'pending',
+        new_status: 'accepted',
+        changed_by_id: driver_id!
+    });
+
+    // 4. Automated state transition (atomic check against live accepted seats in SQLite)
+    const updateRideQuery = `
+        UPDATE rides
+        SET status = 'full'
+        WHERE id = ?
+          AND status = 'open'
+          AND (
+              SELECT IFNULL(SUM(seats), 0)
+              FROM bookings
+              WHERE ride_id = rides.id AND status = 'accepted'
+          ) >= seats_offered
+    `;
+
+    const { changes: rideChanges } = await dbRun(updateRideQuery, [row.ride_id]);
+
+    if (rideChanges > 0) {
+        await logAudit({
+            entity_type: 'Ride',
+            entity_id: row.ride_id,
+            old_status: 'open',
+            new_status: 'full',
+            changed_by_id: driver_id!
+        });
+
+        res.status(200).json({
+            message: 'Booking accepted successfully. Ride is now full',
+            ride_status: 'full'
+        });
+        return;
+    }
+
+    res.status(200).json({
+        message: 'Booking accepted successfully',
+        ride_status: row.ride_status
     });
 };
 
@@ -314,10 +248,11 @@ export const respondToBooking = (req: AuthRequest, res: Response): void => {
  * If an accepted booking is cancelled and the ride was full, frees up capacity
  * and transitions the ride back from 'full' to 'open'.
  */
-export const cancelBooking = (req: AuthRequest, res: Response): void => {
+export const cancelBooking = async (req: AuthRequest, res: Response): Promise<void> => {
     const passenger_id = req.user?.id;
     const { id: booking_id } = res.locals.validated.params as { id: number };
 
+    // 1. Fetch booking and ride details to verify ownership and cancellation rules
     const getBookingQuery = `
         SELECT 
             b.id AS booking_id, 
@@ -332,93 +267,72 @@ export const cancelBooking = (req: AuthRequest, res: Response): void => {
         WHERE b.id = ? AND b.passenger_id = ?
     `;
 
-    db.get(getBookingQuery, [booking_id, passenger_id], (err, row: any) => {
-        if (err) {
-            res.status(500).json({ error: 'Database error while fetching booking' });
-            return;
-        }
+    const row = await dbGet<{
+        booking_id: number;
+        seats: number;
+        booking_status: string;
+        ride_id: number;
+        passenger_id: number;
+        departure: string;
+        ride_status: string;
+    }>(getBookingQuery, [booking_id, passenger_id]);
 
-        if (!row) {
-            res.status(404).json({ error: 'Booking not found or you do not have permission to cancel it' });
-            return;
-        }
+    if (!row) {
+        throw new AppError(404, 'Booking not found or you do not have permission to cancel it');
+    }
 
-        if (row.booking_status === 'cancelled' || row.booking_status === 'rejected') {
-            res.status(400).json({ error: `Booking is already ${row.booking_status}` });
-            return;
-        }
+    if (row.booking_status === 'cancelled' || row.booking_status === 'rejected') {
+        throw new AppError(400, `Booking is already ${row.booking_status}`);
+    }
 
-        // Must cancel before ride departure
-        const departureDate = new Date(row.departure);
-        if (isNaN(departureDate.getTime()) || departureDate <= new Date()) {
-            res.status(400).json({ error: 'Cannot cancel a booking after departure time has passed' });
-            return;
-        }
+    // Must cancel before ride departure
+    const departureDate = new Date(row.departure);
+    if (isNaN(departureDate.getTime()) || departureDate <= new Date()) {
+        throw new AppError(400, 'Cannot cancel a booking after departure time has passed');
+    }
 
-        if (['departed', 'finished', 'cancelled'].includes(row.ride_status)) {
-            res.status(400).json({ error: `Cannot cancel booking because ride is ${row.ride_status}` });
-            return;
-        }
+    if (['departed', 'finished', 'cancelled'].includes(row.ride_status)) {
+        throw new AppError(400, `Cannot cancel booking because ride is ${row.ride_status}`);
+    }
 
-        const oldBookingStatus = row.booking_status;
-        const cancelQuery = `UPDATE bookings SET status = 'cancelled' WHERE id = ?`;
+    // 2. Cancel booking and write audit log
+    const oldBookingStatus = row.booking_status;
+    const cancelQuery = `UPDATE bookings SET status = 'cancelled' WHERE id = ?`;
+    await dbRun(cancelQuery, [booking_id]);
 
-        db.run(cancelQuery, [booking_id], function (err) {
-            if (err) {
-                res.status(500).json({ error: 'Failed to cancel booking' });
-                return;
-            }
-
-            // log
-            const auditQuery = `
-                INSERT INTO audit_logs (entity_type, entity_id, old_status, new_status, changed_by_id)
-                VALUES ('Booking', ?, ?, 'cancelled', ?)
-            `;
-
-            db.run(auditQuery, [booking_id, oldBookingStatus, passenger_id], (auditErr) => {
-                if (auditErr) {
-                    res.status(500).json({ error: 'Booking cancelled, but failed to write audit log' });
-                    return;
-                }
-
-                // If the booking was accepted and the ride was full, transition ride back to 'open'
-                if (oldBookingStatus === 'accepted' && row.ride_status === 'full') {
-                    const reopenRideQuery = `UPDATE rides SET status = 'open' WHERE id = ?`;
-
-                    db.run(reopenRideQuery, [row.ride_id], function (rideErr) {
-                        if (rideErr) {
-                            res.status(500).json({ error: 'Booking cancelled, but failed to reopen ride' });
-                            return;
-                        }
-
-                        // log
-                        const rideAuditQuery = `
-                            INSERT INTO audit_logs (entity_type, entity_id, old_status, new_status, changed_by_id)
-                            VALUES ('Ride', ?, 'full', 'open', ?)
-                        `;
-
-                        db.run(rideAuditQuery, [row.ride_id, passenger_id], (rAuditErr) => {
-                            if (rAuditErr) {
-                                res.status(500).json({ error: 'Ride reopened, but failed to write audit log' });
-                                return;
-                            }
-
-                            res.status(200).json({ 
-                                message: 'Booking cancelled successfully. Ride status changed to open',
-                                ride_status: 'open'
-                            });
-                        });
-                    });
-                } else {
-                    res.status(200).json({ message: 'Booking cancelled successfully' });
-                }
-            });
-        });
+    await logAudit({
+        entity_type: 'Booking',
+        entity_id: booking_id,
+        old_status: oldBookingStatus,
+        new_status: 'cancelled',
+        changed_by_id: passenger_id!
     });
+
+    // 3. If the booking was accepted and the ride was full, transition ride back to 'open'
+    if (oldBookingStatus === 'accepted' && row.ride_status === 'full') {
+        const reopenRideQuery = `UPDATE rides SET status = 'open' WHERE id = ?`;
+        await dbRun(reopenRideQuery, [row.ride_id]);
+
+        await logAudit({
+            entity_type: 'Ride',
+            entity_id: row.ride_id,
+            old_status: 'full',
+            new_status: 'open',
+            changed_by_id: passenger_id!
+        });
+
+        res.status(200).json({
+            message: 'Booking cancelled successfully. Ride status changed to open',
+            ride_status: 'open'
+        });
+        return;
+    }
+
+    res.status(200).json({ message: 'Booking cancelled successfully' });
 };
 
 // Passenger views all their own bookings with ride and driver details
-export const readAllBookings = (req: AuthRequest, res: Response): void => {
+export const readAllBookings = async (req: AuthRequest, res: Response): Promise<void> => {
     const passenger_id = req.user?.id;
 
     const query = `
@@ -446,58 +360,42 @@ export const readAllBookings = (req: AuthRequest, res: Response): void => {
         ORDER BY b.created_at DESC
     `;
 
-    db.all(query, [passenger_id], (err, bookings: any[]) => {
-        if (err) {
-            res.status(500).json({ error: 'Failed to retrieve bookings' });
-            return;
-        }
+    const bookings = await dbAll(query, [passenger_id]);
 
-        res.status(200).json(bookings);
-    });
+    res.status(200).json(bookings);
 };
 
 // Driver views bookings for a specific ride they own
-export const getRideBookings = (req: AuthRequest, res: Response): void => {
+export const getRideBookings = async (req: AuthRequest, res: Response): Promise<void> => {
     const driver_id = req.user?.id;
     const { id: ride_id } = res.locals.validated.params as { id: number };
 
-    // Verify driver owns the ride
+    // 1. Verify driver owns the ride
     const verifyRideQuery = `SELECT id FROM rides WHERE id = ? AND driver_id = ?`;
+    const ride = await dbGet<{ id: number }>(verifyRideQuery, [ride_id, driver_id]);
 
-    db.get(verifyRideQuery, [ride_id, driver_id], (err, ride) => {
-        if (err) {
-            res.status(500).json({ error: 'Database error while verifying ride' });
-            return;
-        }
+    if (!ride) {
+        throw new AppError(404, 'Ride not found or access denied');
+    }
 
-        if (!ride) {
-            res.status(404).json({ error: 'Ride not found or access denied' });
-            return;
-        }
+    // 2. Fetch bookings for this ride
+    const query = `
+        SELECT 
+            b.id, 
+            b.seats, 
+            b.status, 
+            b.created_at, 
+            b.ride_id, 
+            b.passenger_id,
+            u.name AS passenger_name, 
+            u.email AS passenger_email
+        FROM bookings b
+        JOIN users u ON b.passenger_id = u.id
+        WHERE b.ride_id = ?
+        ORDER BY b.created_at DESC
+    `;
 
-        const query = `
-            SELECT 
-                b.id, 
-                b.seats, 
-                b.status, 
-                b.created_at, 
-                b.ride_id, 
-                b.passenger_id,
-                u.name AS passenger_name, 
-                u.email AS passenger_email
-            FROM bookings b
-            JOIN users u ON b.passenger_id = u.id
-            WHERE b.ride_id = ?
-            ORDER BY b.created_at DESC
-        `;
+    const bookings = await dbAll(query, [ride_id]);
 
-        db.all(query, [ride_id], (err, bookings: any[]) => {
-            if (err) {
-                res.status(500).json({ error: 'Failed to retrieve ride bookings' });
-                return;
-            }
-
-            res.status(200).json(bookings);
-        });
-    });
+    res.status(200).json(bookings);
 };

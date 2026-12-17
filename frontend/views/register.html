@@ -1,0 +1,124 @@
+<div class="row justify-content-center">
+    <div class="col-md-7 col-lg-6">
+        <div class="card shadow-sm">
+            <div class="card-body p-4">
+                <h2 class="h4 mb-3">Create Account</h2>
+
+                <div class="alert alert-danger" ng-if="error">{{ error }}</div>
+
+                <form name="registerForm" ng-submit="register(registerForm)" novalidate>
+                    <div class="mb-3">
+                        <label for="regName" class="form-label">Full Name</label>
+                        <input
+                            id="regName"
+                            name="name"
+                            type="text"
+                            class="form-control"
+                            ng-class="{ 'is-invalid': (registerForm.$submitted || registerForm.name.$touched) && registerForm.name.$invalid }"
+                            ng-model="registerData.name"
+                            ng-minlength="6"
+                            ng-maxlength="30"
+                            required
+                        >
+                        <div class="form-text">6 to 30 characters.</div>
+                        <div class="invalid-feedback" ng-if="registerForm.name.$error.required">
+                            Name is required.
+                        </div>
+                        <div class="invalid-feedback" ng-if="registerForm.name.$error.minlength">
+                            Name must be at least 6 characters.
+                        </div>
+                        <div class="invalid-feedback" ng-if="registerForm.name.$error.maxlength">
+                            Name must be at most 30 characters.
+                        </div>
+                    </div>
+
+                    <div class="mb-3">
+                        <label for="regEmail" class="form-label">Email</label>
+                        <input
+                            id="regEmail"
+                            name="email"
+                            type="email"
+                            class="form-control"
+                            ng-class="{ 'is-invalid': (registerForm.$submitted || registerForm.email.$touched) && registerForm.email.$invalid }"
+                            ng-model="registerData.email"
+                            required
+                        >
+                        <div class="invalid-feedback" ng-if="registerForm.email.$error.required">
+                            Email is required.
+                        </div>
+                        <div class="invalid-feedback" ng-if="registerForm.email.$error.email">
+                            Please enter a valid email address.
+                        </div>
+                    </div>
+
+                    <div class="mb-3">
+                        <label for="regRoles" class="form-label">Account Role</label>
+                        <select
+                            id="regRoles"
+                            name="roles"
+                            class="form-select"
+                            ng-model="registerData.roles"
+                            ng-options="opt.value as opt.label for opt in roleOptions"
+                            required
+                        ></select>
+                    </div>
+
+                    <div class="mb-3">
+                        <label for="regPassword" class="form-label">Password</label>
+                        <input
+                            id="regPassword"
+                            name="password"
+                            type="password"
+                            class="form-control"
+                            ng-class="{ 'is-invalid': (registerForm.$submitted || registerForm.password.$touched) && registerForm.password.$invalid }"
+                            ng-model="registerData.password"
+                            ng-minlength="6"
+                            ng-maxlength="128"
+                            required
+                        >
+                        <div class="form-text">At least 6 characters.</div>
+                        <div class="invalid-feedback" ng-if="registerForm.password.$error.required">
+                            Password is required.
+                        </div>
+                        <div class="invalid-feedback" ng-if="registerForm.password.$error.minlength">
+                            Password must be at least 6 characters.
+                        </div>
+                        <div class="invalid-feedback" ng-if="registerForm.password.$error.maxlength">
+                            Password must be at most 128 characters.
+                        </div>
+                    </div>
+
+                    <div class="mb-3">
+                        <label for="regConfirmPassword" class="form-label">Confirm Password</label>
+                        <input
+                            id="regConfirmPassword"
+                            name="confirmPassword"
+                            type="password"
+                            class="form-control"
+                            ng-class="{ 'is-invalid': (registerForm.$submitted || registerForm.confirmPassword.$touched) && (registerForm.confirmPassword.$invalid || registerData.confirmPassword !== registerData.password) }"
+                            ng-model="registerData.confirmPassword"
+                            required
+                        >
+                        <div class="invalid-feedback" ng-if="registerForm.confirmPassword.$error.required">
+                            Please confirm your password.
+                        </div>
+                        <div
+                            class="invalid-feedback"
+                            ng-if="!registerForm.confirmPassword.$error.required && registerData.confirmPassword !== registerData.password"
+                        >
+                            Passwords do not match.
+                        </div>
+                    </div>
+
+                    <button type="submit" class="btn btn-primary w-100" ng-disabled="submitting">
+                        {{ submitting ? 'Creating account...' : 'Register' }}
+                    </button>
+                </form>
+
+                <p class="text-center text-muted mt-3 mb-0">
+                    Already have an account? <a href="#!/login">Login</a>
+                </p>
+            </div>
+        </div>
+    </div>
+</div>

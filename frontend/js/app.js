@@ -24,12 +24,21 @@
                     var isApiCall = url.indexOf('/api/') === 0;
                     var isAuthEndpoint = url === '/api/auth/login' || url === '/api/auth/logout';
                     var errorMsg = (rejection.data && rejection.data.error) || '';
+                    var isPasswordCheckError =
+                        url === '/api/users/profile/password' &&
+                        errorMsg === 'Incorrect current password';
 
                     var isInvalidSession =
                         rejection.status === 401 ||
                         (rejection.status === 403 && errorMsg === 'Invalid or expired token');
 
-                    if (isApiCall && !isAuthEndpoint && isInvalidSession && AuthService.isLoggedIn()) {
+                    if (
+                        isApiCall &&
+                        !isAuthEndpoint &&
+                        !isPasswordCheckError &&
+                        isInvalidSession &&
+                        AuthService.isLoggedIn()
+                    ) {
                         AuthService.clearSession();
                         ToastService.warning(errorMsg || 'Your session has expired. Please log in again.');
                         $location.path('/login');
@@ -50,6 +59,21 @@
             $routeProvider
                 .when('/rides', {
                     templateUrl: 'views/rides.html'
+                })
+                .when('/login', {
+                    templateUrl: 'views/login.html',
+                    controller: 'AuthController',
+                    guestOnly: true
+                })
+                .when('/register', {
+                    templateUrl: 'views/register.html',
+                    controller: 'AuthController',
+                    guestOnly: true
+                })
+                .when('/profile', {
+                    templateUrl: 'views/profile.html',
+                    controller: 'ProfileController',
+                    requiresAuth: true
                 })
                 .otherwise({
                     redirectTo: '/rides'

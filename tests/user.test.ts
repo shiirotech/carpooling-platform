@@ -101,6 +101,12 @@ describe('User API (/api/users)', () => {
                 .send({ oldPassword: DEMO_PASSWORD, newPassword: '123' });
             expect(shortRes.status).toBe(400);
 
+            const sameRes = await request(app)
+                .put('/api/users/profile/password')
+                .set(authHeader(token))
+                .send({ oldPassword: DEMO_PASSWORD, newPassword: DEMO_PASSWORD });
+            expect(sameRes.status).toBe(400);
+
             const okRes = await request(app)
                 .put('/api/users/profile/password')
                 .set(authHeader(token))

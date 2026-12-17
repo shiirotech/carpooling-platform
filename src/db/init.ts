@@ -142,7 +142,7 @@ export const initializeDatabase = (
 
             // 1. Insert users (1 Admin, 3 Drivers, 5 Passengers - user 4 has both roles)
             const users = [
-                ['Admin', 'admin@test.com', hash, 'Administrator'],
+                ['System Admin', 'admin@test.com', hash, 'Administrator'],
                 ['Driver One', 'd1@test.com', hash, 'Driver'],
                 ['Driver Two', 'd2@test.com', hash, 'Driver'],
                 ['Driver/Pass', 'dp@test.com', hash, 'Driver,Passenger'],

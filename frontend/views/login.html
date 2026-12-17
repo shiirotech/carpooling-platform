@@ -1,0 +1,56 @@
+<div class="row justify-content-center">
+    <div class="col-md-6 col-lg-5">
+        <div class="card shadow-sm">
+            <div class="card-body p-4">
+                <h2 class="h4 mb-3">Login</h2>
+
+                <div class="alert alert-danger" ng-if="error">{{ error }}</div>
+
+                <form name="loginForm" ng-submit="login(loginForm)" novalidate>
+                    <div class="mb-3">
+                        <label for="loginEmail" class="form-label">Email</label>
+                        <input
+                            id="loginEmail"
+                            name="email"
+                            type="email"
+                            class="form-control"
+                            ng-class="{ 'is-invalid': (loginForm.$submitted || loginForm.email.$touched) && loginForm.email.$invalid }"
+                            ng-model="loginData.email"
+                            required
+                        >
+                        <div class="invalid-feedback" ng-if="loginForm.email.$error.required">
+                            Email is required.
+                        </div>
+                        <div class="invalid-feedback" ng-if="loginForm.email.$error.email">
+                            Please enter a valid email address.
+                        </div>
+                    </div>
+
+                    <div class="mb-3">
+                        <label for="loginPassword" class="form-label">Password</label>
+                        <input
+                            id="loginPassword"
+                            name="password"
+                            type="password"
+                            class="form-control"
+                            ng-class="{ 'is-invalid': (loginForm.$submitted || loginForm.password.$touched) && loginForm.password.$invalid }"
+                            ng-model="loginData.password"
+                            required
+                        >
+                        <div class="invalid-feedback" ng-if="loginForm.password.$error.required">
+                            Password is required.
+                        </div>
+                    </div>
+
+                    <button type="submit" class="btn btn-primary w-100" ng-disabled="submitting">
+                        {{ submitting ? 'Logging in...' : 'Login' }}
+                    </button>
+                </form>
+
+                <p class="text-center text-muted mt-3 mb-0">
+                    Don't have an account? <a href="#!/register">Register</a>
+                </p>
+            </div>
+        </div>
+    </div>
+</div>

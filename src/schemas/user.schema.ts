@@ -20,15 +20,20 @@ export const updateProfileBodySchema = z
         message: 'Provide at least a name or email to update'
     });
 
-export const changePasswordBodySchema = z.object({
-    oldPassword: z
-        .string({ error: 'Current password is required' })
-        .min(1, 'Current password is required'),
-    newPassword: z
-        .string({ error: 'New password is required' })
-        .min(6, 'New password must be at least 6 characters')
-        .max(128, 'New password must be at most 128 characters')
-});
+export const changePasswordBodySchema = z
+    .object({
+        oldPassword: z
+            .string({ error: 'Current password is required' })
+            .min(1, 'Current password is required'),
+        newPassword: z
+            .string({ error: 'New password is required' })
+            .min(6, 'New password must be at least 6 characters')
+            .max(128, 'New password must be at most 128 characters')
+    })
+    .refine((data) => data.newPassword !== data.oldPassword, {
+        message: 'New password must be different from current password',
+        path: ['newPassword']
+    });
 
 export const updateUserRolesBodySchema = z.object({
     roles: z.enum(ALL_USER_ROLES, {

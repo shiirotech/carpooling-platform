@@ -1,0 +1,155 @@
+<div class="d-flex justify-content-between align-items-center mb-3">
+    <h2 class="h4 mb-0">My Profile</h2>
+    <span class="badge bg-secondary fs-6" ng-if="userRoles">{{ userRoles }}</span>
+</div>
+
+<div class="alert alert-info" ng-if="loading">Loading profile...</div>
+
+<div class="row g-4" ng-if="!loading">
+    <!-- Edit Profile -->
+    <div class="col-md-6">
+        <div class="card shadow-sm h-100">
+            <div class="card-body p-4">
+                <h3 class="h5 mb-3">Account Details</h3>
+
+                <div class="alert alert-danger" ng-if="profileError">{{ profileError }}</div>
+
+                <form name="profileForm" ng-submit="updateProfile(profileForm)" novalidate>
+                    <div class="mb-3">
+                        <label for="profileName" class="form-label">Full Name</label>
+                        <input
+                            id="profileName"
+                            name="name"
+                            type="text"
+                            class="form-control"
+                            ng-class="{ 'is-invalid': (profileForm.$submitted || profileForm.name.$touched) && profileForm.name.$invalid }"
+                            ng-model="profileData.name"
+                            ng-minlength="6"
+                            ng-maxlength="30"
+                            required
+                        >
+                        <div class="invalid-feedback" ng-if="profileForm.name.$error.required">
+                            Name is required.
+                        </div>
+                        <div class="invalid-feedback" ng-if="profileForm.name.$error.minlength">
+                            Name must be at least 6 characters.
+                        </div>
+                        <div class="invalid-feedback" ng-if="profileForm.name.$error.maxlength">
+                            Name must be at most 30 characters.
+                        </div>
+                    </div>
+
+                    <div class="mb-3">
+                        <label for="profileEmail" class="form-label">Email</label>
+                        <input
+                            id="profileEmail"
+                            name="email"
+                            type="email"
+                            class="form-control"
+                            ng-class="{ 'is-invalid': (profileForm.$submitted || profileForm.email.$touched) && profileForm.email.$invalid }"
+                            ng-model="profileData.email"
+                            required
+                        >
+                        <div class="form-text">Changing your email will log you out so you can sign in with the new address.</div>
+                        <div class="invalid-feedback" ng-if="profileForm.email.$error.required">
+                            Email is required.
+                        </div>
+                        <div class="invalid-feedback" ng-if="profileForm.email.$error.email">
+                            Please enter a valid email address.
+                        </div>
+                    </div>
+
+                    <button type="submit" class="btn btn-primary" ng-disabled="savingProfile">
+                        {{ savingProfile ? 'Saving...' : 'Save Changes' }}
+                    </button>
+                </form>
+            </div>
+        </div>
+    </div>
+
+    <!-- Change Password -->
+    <div class="col-md-6">
+        <div class="card shadow-sm h-100">
+            <div class="card-body p-4">
+                <h3 class="h5 mb-3">Change Password</h3>
+
+                <div class="alert alert-danger" ng-if="passwordError">{{ passwordError }}</div>
+
+                <form name="passwordForm" ng-submit="changePassword(passwordForm)" novalidate>
+                    <div class="mb-3">
+                        <label for="oldPassword" class="form-label">Current Password</label>
+                        <input
+                            id="oldPassword"
+                            name="oldPassword"
+                            type="password"
+                            class="form-control"
+                            ng-class="{ 'is-invalid': (passwordForm.$submitted || passwordForm.oldPassword.$touched) && passwordForm.oldPassword.$invalid }"
+                            ng-model="passwordData.oldPassword"
+                            required
+                        >
+                        <div class="invalid-feedback" ng-if="passwordForm.oldPassword.$error.required">
+                            Current password is required.
+                        </div>
+                    </div>
+
+                    <div class="mb-3">
+                        <label for="newPassword" class="form-label">New Password</label>
+                        <input
+                            id="newPassword"
+                            name="newPassword"
+                            type="password"
+                            class="form-control"
+                            ng-class="{ 'is-invalid': (passwordForm.$submitted || passwordForm.newPassword.$touched) && (passwordForm.newPassword.$invalid || (passwordData.oldPassword && passwordData.newPassword === passwordData.oldPassword)) }"
+                            ng-model="passwordData.newPassword"
+                            ng-minlength="6"
+                            ng-maxlength="128"
+                            required
+                        >
+                        <div class="form-text">At least 6 characters. Changing your password will log you out.</div>
+                        <div class="invalid-feedback" ng-if="passwordForm.newPassword.$error.required">
+                            New password is required.
+                        </div>
+                        <div class="invalid-feedback" ng-if="passwordForm.newPassword.$error.minlength">
+                            New password must be at least 6 characters.
+                        </div>
+                        <div class="invalid-feedback" ng-if="passwordForm.newPassword.$error.maxlength">
+                            New password must be at most 128 characters.
+                        </div>
+                        <div
+                            class="invalid-feedback"
+                            ng-if="!passwordForm.newPassword.$invalid && passwordData.oldPassword && passwordData.newPassword === passwordData.oldPassword"
+                        >
+                            New password must be different from current password.
+                        </div>
+                    </div>
+
+                    <div class="mb-3">
+                        <label for="confirmNewPassword" class="form-label">Confirm New Password</label>
+                        <input
+                            id="confirmNewPassword"
+                            name="confirmPassword"
+                            type="password"
+                            class="form-control"
+                            ng-class="{ 'is-invalid': (passwordForm.$submitted || passwordForm.confirmPassword.$touched) && (passwordForm.confirmPassword.$invalid || passwordData.confirmPassword !== passwordData.newPassword) }"
+                            ng-model="passwordData.confirmPassword"
+                            required
+                        >
+                        <div class="invalid-feedback" ng-if="passwordForm.confirmPassword.$error.required">
+                            Please confirm your new password.
+                        </div>
+                        <div
+                            class="invalid-feedback"
+                            ng-if="!passwordForm.confirmPassword.$error.required && passwordData.confirmPassword !== passwordData.newPassword"
+                        >
+                            New passwords do not match.
+                        </div>
+                    </div>
+
+                    <button type="submit" class="btn btn-warning" ng-disabled="savingPassword">
+                        {{ savingPassword ? 'Updating...' : 'Change Password' }}
+                    </button>
+                </form>
+            </div>
+        </div>
+    </div>
+</div>

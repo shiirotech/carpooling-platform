@@ -142,7 +142,6 @@
                             ng-click="closeMenu()"
                         >
                             {{ currentUser().name }}
-                            <span class="badge bg-secondary ms-1">{{ currentUser().roles }}</span>
                         </a>
                     </li>
                     <li class="nav-item ms-lg-2" ng-if="isLoggedIn()">
@@ -185,5 +184,7 @@
     <script src="js/services/auth.service.js"></script>
     <script src="js/services/toast.service.js"></script>
     <script src="js/controllers/nav.controller.js"></script>
+    <script src="js/controllers/auth.controller.js"></script>
+    <script src="js/controllers/profile.controller.js"></script>
 </body>
 </html>

@@ -1,0 +1,12 @@
+[ng-cloak],
+.ng-cloak {
+    display: none !important;
+}
+
+body {
+    background-color: #f8f9fa;
+}
+
+.navbar .nav-link {
+    cursor: pointer;
+}

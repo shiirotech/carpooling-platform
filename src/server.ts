@@ -1,4 +1,5 @@
 import express, { Express, Request, Response } from 'express';
+import path from 'path';
 import morgan from 'morgan';
 import dotenv from 'dotenv';
 import authRoutes from './routes/auth.routes.js';
@@ -20,6 +21,9 @@ app.use(express.json()); // parses incoming JSON payloads
 if (process.env.NODE_ENV !== 'test') {
     app.use(morgan('dev')); // logs reqs to the terminal
 }
+
+// Serve AngularJS frontend static files
+app.use(express.static(path.resolve(__dirname, '..', 'frontend')));
 
 app.get('/api/ping', (_req: Request, res: Response) => {
     res.json({ message: 'Carpooling API is running' });

@@ -58,7 +58,12 @@
 
             $routeProvider
                 .when('/rides', {
-                    templateUrl: 'views/rides.html'
+                    templateUrl: 'views/rides.html',
+                    controller: 'RidesController'
+                })
+                .when('/rides/:id', {
+                    templateUrl: 'views/ride-detail.html',
+                    controller: 'RideDetailController'
                 })
                 .when('/login', {
                     templateUrl: 'views/login.html',
@@ -117,4 +122,125 @@
             });
         }
     ]);
+
+    var ALLOWED_CONTROL_KEYS = [
+        'Backspace', 'Delete', 'Tab', 'Escape', 'Enter',
+        'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'
+    ];
+
+    // Restrict price inputs to non-negative numbers with at most one '.', 1 decimal digit and optional max length
+    app.directive('priceInput', function () {
+        return {
+            restrict: 'A',
+            require: 'ngModel',
+            link: function (_scope, element, attrs, ngModelCtrl) {
+                var maxLen = parseInt(attrs.priceMaxLength, 10) || 0;
+                var hasDot = false;
+                var keepDotOnNextInput = false;
+
+                var origRender = ngModelCtrl.$render;
+                ngModelCtrl.$render = function () {
+                    origRender();
+                    hasDot = element[0].value.indexOf('.') !== -1;
+                };
+
+                element.on('keydown', function (event) {
+                    if (event.ctrlKey || event.metaKey || event.altKey) {
+                        return;
+                    }
+                    if (ALLOWED_CONTROL_KEYS.indexOf(event.key) !== -1) {
+                        if (event.key === 'Backspace' || event.key === 'Delete') {
+                            // If deleting the decimal digit from, for example, "5.3", "5." still keeps the dot
+                            var hadDecimalDigit = /\.\d$/.test(element[0].value);
+                            keepDotOnNextInput = hadDecimalDigit;
+                            hasDot = hadDecimalDigit;
+                        }
+                        return;
+                    }
+                    if (/^[0-9]$/.test(event.key)) {
+                        keepDotOnNextInput = false;
+                        return;
+                    }
+                    if (event.key === '.') {
+                        var currentVal = element[0].value;
+                        var atMaxLen = maxLen > 0 && currentVal.length >= maxLen;
+                        if (!hasDot && currentVal.indexOf('.') === -1 && !atMaxLen) {
+                            hasDot = true;
+                            keepDotOnNextInput = true;
+                            return;
+                        }
+                    }
+                    event.preventDefault();
+                });
+
+                element.on('input', function () {
+                    var raw = element[0].value;
+                    if (!raw) {
+                        if (!keepDotOnNextInput) {
+                            hasDot = false;
+                        }
+                        keepDotOnNextInput = false;
+                        return;
+                    }
+
+                    var clamped = raw.replace(/(\.\d)\d+/, '$1');
+                    if (maxLen > 0 && clamped.length > maxLen) {
+                        clamped = clamped.slice(0, maxLen);
+                        if (clamped.charAt(clamped.length - 1) === '.') {
+                            clamped = clamped.slice(0, -1);
+                        }
+                    }
+
+                    hasDot = keepDotOnNextInput || clamped.indexOf('.') !== -1;
+                    keepDotOnNextInput = false;
+
+                    if (clamped !== raw) {
+                        element[0].value = clamped;
+                        _scope.$applyAsync(function () {
+                            ngModelCtrl.$setViewValue(clamped);
+                        });
+                    }
+                });
+            }
+        };
+    });
+
+    // Restrict seat inputs to positive whole numbers: digits only, no leading 0, max 2 digits (1..99)
+    app.directive('seatInput', function () {
+        return {
+            restrict: 'A',
+            require: 'ngModel',
+            link: function (_scope, element, _attrs, ngModelCtrl) {
+                element.on('keydown', function (event) {
+                    if (event.ctrlKey || event.metaKey || event.altKey) {
+                        return;
+                    }
+                    if (ALLOWED_CONTROL_KEYS.indexOf(event.key) !== -1) {
+                        return;
+                    }
+                    if (/^[0-9]$/.test(event.key)) {
+                        if (event.key === '0' && element[0].value === '') {
+                            event.preventDefault();
+                        }
+                        return;
+                    }
+                    event.preventDefault();
+                });
+
+                element.on('input', function () {
+                    var raw = element[0].value;
+                    if (!raw) {
+                        return;
+                    }
+                    var cleaned = raw.replace(/\D/g, '').replace(/^0+/, '').slice(0, 2);
+                    if (cleaned !== raw) {
+                        element[0].value = cleaned;
+                        _scope.$applyAsync(function () {
+                            ngModelCtrl.$setViewValue(cleaned);
+                        });
+                    }
+                });
+            }
+        };
+    });
 })();

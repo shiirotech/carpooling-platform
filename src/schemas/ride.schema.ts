@@ -2,10 +2,8 @@ import { z } from 'zod';
 import {
     RIDE_STATUSES,
     emptyStringToUndefined,
-    optionalTrimmedString,
     optionalPositiveIntQuery,
-    optionalNonNegativeIntQuery,
-    optionalNonNegativeNumberQuery,
+    nonNegativeIntFromString,
     optionalDateStringQuery,
     paginationQuerySchema
 } from './common.schema.js';
@@ -18,6 +16,46 @@ const optionalRideStatusQuery = z.preprocess(
         })
         .optional()
 );
+
+const isWithinSearchDateRange = (val: string): boolean => {
+    const parsed = new Date(val);
+    const now = new Date();
+    const minDate = new Date(
+        Date.UTC(now.getFullYear() - 1, now.getMonth(), now.getDate() - 1, 0, 0, 0, 0)
+    );
+    const maxDate = new Date(
+        Date.UTC(now.getFullYear() + 1, now.getMonth(), now.getDate() + 1, 23, 59, 59, 999)
+    );
+    return parsed >= minDate && parsed <= maxDate;
+};
+
+const optionalPriceQuery = (fieldName: string, max: number) =>
+    z.preprocess(
+        emptyStringToUndefined,
+        z
+            .string({ error: `${fieldName} must be a non-negative number with at most 1 decimal place` })
+            .trim()
+            .regex(
+                /^\d+(\.\d)?$/,
+                `${fieldName} must be a non-negative number with at most 1 decimal place`
+            )
+            .transform(Number)
+            .refine(
+                (val) => Number.isFinite(val) && val >= 0 && val <= max,
+                `${fieldName} must be between 0 and ${max}`
+            )
+            .optional()
+    );
+
+const optionalSearchLocation = (fieldName: string) =>
+    z.preprocess(
+        emptyStringToUndefined,
+        z
+            .string()
+            .trim()
+            .max(100, `${fieldName} must be at most 100 characters`)
+            .optional()
+    );
 
 export const createRideBodySchema = z.object({
     vehicle_id: z
@@ -51,12 +89,20 @@ export const createRideBodySchema = z.object({
 
 export const searchRidesQuerySchema = z
     .object({
-        origin: optionalTrimmedString,
-        destination: optionalTrimmedString,
-        date: optionalDateStringQuery('date'),
-        min_seats: optionalNonNegativeIntQuery('Minimum seats'),
-        min_price: optionalNonNegativeNumberQuery('Minimum price'),
-        max_price: optionalNonNegativeNumberQuery('Maximum price'),
+        origin: optionalSearchLocation('Origin'),
+        destination: optionalSearchLocation('Destination'),
+        date: optionalDateStringQuery('date').refine(
+            (val) => val === undefined || isWithinSearchDateRange(val),
+            'Departure date must be within 1 year and 1 day from today'
+        ),
+        min_seats: z.preprocess(
+            emptyStringToUndefined,
+            nonNegativeIntFromString('Minimum seats')
+                .refine((val) => val <= 59, 'Minimum seats cannot exceed 59')
+                .optional()
+        ),
+        min_price: optionalPriceQuery('Minimum price', 1000),
+        max_price: optionalPriceQuery('Maximum price', 5000),
         sort_by: z.preprocess(
             emptyStringToUndefined,
             z

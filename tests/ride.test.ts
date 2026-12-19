@@ -168,6 +168,27 @@ describe('Ride API (/api/rides)', () => {
 
             const badSort = await request(app).get('/api/rides?sort_by=origin');
             expect(badSort.status).toBe(400);
+
+            const tooManySeats = await request(app).get('/api/rides?min_seats=60');
+            expect(tooManySeats.status).toBe(400);
+
+            const tooFarFuture = await request(app).get('/api/rides?date=2099-01-01');
+            expect(tooFarFuture.status).toBe(400);
+
+            const tooFarPast = await request(app).get('/api/rides?date=2020-01-01');
+            expect(tooFarPast.status).toBe(400);
+
+            const tooHighMinPrice = await request(app).get('/api/rides?min_price=1001');
+            expect(tooHighMinPrice.status).toBe(400);
+
+            const tooHighMaxPrice = await request(app).get('/api/rides?max_price=5001');
+            expect(tooHighMaxPrice.status).toBe(400);
+
+            const tooManyDecimals = await request(app).get('/api/rides?min_price=50.01');
+            expect(tooManyDecimals.status).toBe(400);
+
+            const oneDecimalValid = await request(app).get('/api/rides?min_price=50.5&max_price=90.5');
+            expect(oneDecimalValid.status).toBe(200);
         });
     });
 

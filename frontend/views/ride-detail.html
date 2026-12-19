@@ -1,0 +1,186 @@
+<div class="mb-3">
+    <a href="#!/rides" class="btn btn-outline-secondary btn-sm">&larr; Back to Find Rides</a>
+</div>
+
+<div class="alert alert-info" ng-if="loading">Loading ride details...</div>
+<div class="alert alert-danger" ng-if="!loading && error">{{ error }}</div>
+
+<div ng-if="!loading && ride">
+    <div class="row g-4 mb-4">
+        <!-- Ride Information -->
+        <div class="col-lg-8">
+            <div class="card shadow-sm h-100">
+                <div class="card-body p-4">
+                    <div class="d-flex justify-content-between align-items-start mb-3">
+                        <h2 class="h4 mb-0">{{ ride.origin }} &rarr; {{ ride.destination }}</h2>
+                        <span class="badge fs-6" ng-class="statusBadgeClass(ride.status)">
+                            {{ ride.status }}
+                        </span>
+                    </div>
+
+                    <div class="row g-3">
+                        <div class="col-sm-6">
+                            <div class="text-muted small">Departure</div>
+                            <div class="fw-semibold">{{ ride.departure | date:'yyyy-MM-dd HH:mm' }}</div>
+                        </div>
+                        <div class="col-sm-6">
+                            <div class="text-muted small">Price per Seat</div>
+                            <div class="fw-semibold">{{ ride.price | number:2 }} PLN</div>
+                        </div>
+                        <div class="col-sm-6">
+                            <div class="text-muted small">Available Seats</div>
+                            <div class="fw-semibold">{{ ride.free_seats }} / {{ ride.seats_offered }}</div>
+                        </div>
+                        <div class="col-sm-6">
+                            <div class="text-muted small">Vehicle</div>
+                            <div class="fw-semibold">
+                                {{ ride.vehicle_make }} {{ ride.vehicle_model }}
+                                <span class="text-muted">({{ ride.vehicle_plate }})</span>
+                            </div>
+                        </div>
+                        <div class="col-sm-6">
+                            <div class="text-muted small">Driver</div>
+                            <div class="fw-semibold">{{ ride.driver_name }}</div>
+                        </div>
+                        <div class="col-sm-6">
+                            <div class="text-muted small">Driver Rating</div>
+                            <div class="fw-semibold" ng-if="ride.driver_avg_rating !== null">
+                                {{ ride.driver_avg_rating }} / 5
+                                <span class="text-muted fw-normal">({{ ratingsSummary.total_ratings }} review(s))</span>
+                            </div>
+                            <div class="text-muted" ng-if="ride.driver_avg_rating === null">
+                                No ratings yet
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Seat Booking Card -->
+        <div class="col-lg-4">
+            <div class="card shadow-sm h-100">
+                <div class="card-body p-4">
+                    <h3 class="h5 mb-3">Book a Seat</h3>
+
+                    <!-- Guest -->
+                    <div ng-if="!isLoggedIn()">
+                        <p class="text-muted">Please log in with a Passenger account to request seats on this ride.</p>
+                        <a href="#!/login" class="btn btn-primary w-100">Login to Book</a>
+                    </div>
+
+                    <!-- Logged-in user is the driver -->
+                    <div class="alert alert-secondary mb-0" ng-if="isLoggedIn() && isOwnRide()">
+                        You are the driver of this ride. Manage incoming requests in
+                        <a href="#!/driver/rides">My Rides</a>.
+                    </div>
+
+                    <!-- Logged-in user does not have Passenger role -->
+                    <div class="alert alert-secondary mb-0" ng-if="isLoggedIn() && !isOwnRide() && !hasRole('Passenger')">
+                        Only accounts with the Passenger role can book seats.
+                    </div>
+
+                    <!-- Passenger, but ride is not bookable -->
+                    <div
+                        class="alert alert-warning mb-0"
+                        ng-if="isLoggedIn() && !isOwnRide() && hasRole('Passenger') && (ride.status !== 'open' || ride.free_seats <= 0)"
+                    >
+                        This ride is currently <strong>{{ ride.status }}</strong> and cannot be booked.
+                    </div>
+                    <div
+                        class="alert alert-warning mb-0"
+                        ng-if="isLoggedIn() && !isOwnRide() && hasRole('Passenger') && ride.status === 'open' && ride.free_seats > 0 && isPastDeparture()"
+                    >
+                        This ride's departure time has already passed and it cannot be booked.
+                    </div>
+
+                    <!-- Passenger booking form -->
+                    <div ng-if="canBook()">
+                        <div class="alert alert-danger" ng-if="bookingError">{{ bookingError }}</div>
+
+                        <form name="bookingForm" ng-submit="bookRide(bookingForm)" novalidate>
+                            <div class="mb-3">
+                                <label for="bookingSeats" class="form-label">Number of Seats</label>
+                                <input
+                                    id="bookingSeats"
+                                    name="seats"
+                                    type="number"
+                                    min="1"
+                                    ng-attr-max="{{ ride.free_seats }}"
+                                    ng-max="ride.free_seats"
+                                    step="1"
+                                    seat-input
+                                    class="form-control"
+                                    ng-class="{ 'is-invalid': (bookingForm.$submitted || bookingForm.seats.$dirty || bookingForm.seats.$touched) && (bookingForm.seats.$invalid || bookingData.seats > ride.free_seats) }"
+                                    ng-model="bookingData.seats"
+                                    required
+                                >
+                                <div class="form-text">Up to {{ ride.free_seats }} seat(s) available.</div>
+                                <div class="invalid-feedback" ng-if="bookingForm.seats.$error.required">
+                                    Please enter the number of seats.
+                                </div>
+                                <div class="invalid-feedback" ng-if="bookingForm.seats.$error.max || bookingData.seats > ride.free_seats">
+                                    Cannot exceed {{ ride.free_seats }} available seat(s).
+                                </div>
+                            </div>
+
+                            <div class="d-flex justify-content-between mb-3" ng-if="bookingData.seats >= 1 && bookingData.seats <= ride.free_seats">
+                                <span class="text-muted">Estimated total</span>
+                                <span class="fw-semibold">{{ (bookingData.seats * ride.price) | number:2 }} PLN</span>
+                            </div>
+
+                            <button type="submit" class="btn btn-primary w-100" ng-disabled="submittingBooking">
+                                {{ submittingBooking ? 'Submitting...' : 'Request Booking' }}
+                            </button>
+                        </form>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Driver Ratings & Reviews -->
+    <div class="card shadow-sm">
+        <div class="card-body p-4">
+            <div class="d-flex justify-content-between align-items-center mb-3">
+                <h3 class="h5 mb-0">Driver Reviews ({{ ratingsSummary.total_ratings }})</h3>
+                <span class="badge bg-primary" ng-if="ratingsSummary.average_rating !== null">
+                    Avg: {{ ratingsSummary.average_rating }} / 5
+                </span>
+            </div>
+
+            <div class="text-muted" ng-if="loadingRatings">Loading reviews...</div>
+            <div class="alert alert-danger mb-0" ng-if="!loadingRatings && ratingsError">{{ ratingsError }}</div>
+            <div class="text-muted" ng-if="!loadingRatings && !ratingsError && ratings.length === 0">
+                This driver has no reviews yet.
+            </div>
+
+            <div class="list-group list-group-flush" ng-if="!loadingRatings && ratings.length > 0">
+                <div class="list-group-item px-0" ng-repeat="rating in ratings">
+                    <div class="d-flex justify-content-between align-items-start">
+                        <div>
+                            <div class="fw-semibold">
+                                {{ rating.passenger_name }}
+                                <span class="badge bg-warning text-dark ms-2">{{ rating.value }} / 5</span>
+                            </div>
+                            <div class="text-muted small mb-1">
+                                Ride: {{ rating.origin }} &rarr; {{ rating.destination }}
+                                ({{ rating.departure | date:'yyyy-MM-dd' }})
+                            </div>
+                            <p class="mb-0" ng-if="rating.comment">{{ rating.comment }}</p>
+                            <p class="text-muted fst-italic mb-0" ng-if="!rating.comment">No comment provided.</p>
+                        </div>
+                        <button
+                            type="button"
+                            class="btn btn-outline-danger btn-sm"
+                            ng-if="hasRole('Administrator')"
+                            ng-click="deleteRating(rating.id)"
+                        >
+                            Remove
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>

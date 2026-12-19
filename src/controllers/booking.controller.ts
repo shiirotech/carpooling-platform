@@ -1,7 +1,7 @@
 import { Response } from 'express';
 import { AuthRequest } from '../middleware/auth.middleware.js';
 import { dbAll, dbGet, dbRun } from '../db/query.js';
-import { CreateBookingBody, RespondToBookingBody } from '../schemas/booking.schema.js';
+import { ReadBookingsQuery, CreateBookingBody, RespondToBookingBody } from '../schemas/booking.schema.js';
 import { AppError } from '../utils/app-error.js';
 import { logAudit } from '../utils/audit-log.js';
 
@@ -331,11 +331,12 @@ export const cancelBooking = async (req: AuthRequest, res: Response): Promise<vo
     res.status(200).json({ message: 'Booking cancelled successfully' });
 };
 
-// Passenger views all their own bookings with ride and driver details
+// Passenger views all their own bookings with ride and driver details (optional ?status= filter)
 export const readAllBookings = async (req: AuthRequest, res: Response): Promise<void> => {
     const passenger_id = req.user?.id;
+    const { status: statusFilter } = res.locals.validated.query as ReadBookingsQuery;
 
-    const query = `
+    let query = `
         SELECT 
             b.id, 
             b.seats, 
@@ -357,10 +358,18 @@ export const readAllBookings = async (req: AuthRequest, res: Response): Promise<
         JOIN users u ON r.driver_id = u.id
         JOIN vehicles v ON r.vehicle_id = v.id
         WHERE b.passenger_id = ?
-        ORDER BY b.created_at DESC
     `;
 
-    const bookings = await dbAll(query, [passenger_id]);
+    const params: (string | number)[] = [passenger_id!];
+
+    if (statusFilter) {
+        query += ` AND b.status = ?`;
+        params.push(statusFilter);
+    }
+
+    query += ` ORDER BY b.created_at DESC`;
+
+    const bookings = await dbAll(query, params);
 
     res.status(200).json(bookings);
 };

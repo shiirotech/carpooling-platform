@@ -1,5 +1,5 @@
 <div class="mb-3">
-    <a href="#!/rides" class="btn btn-outline-secondary btn-sm">&larr; Back to Find Rides</a>
+    <a ng-href="{{ backLink.href }}" class="btn btn-outline-secondary btn-sm">&larr; {{ backLink.label }}</a>
 </div>
 
 <div class="alert alert-info" ng-if="loading">Loading ride details...</div>

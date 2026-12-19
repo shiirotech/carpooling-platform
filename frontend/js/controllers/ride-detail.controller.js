@@ -12,6 +12,15 @@
             'ToastService',
             function ($scope, $http, $routeParams, $window, AuthService, ToastService) {
                 var rideId = $routeParams.id;
+                var backTargets = {
+                    bookings: { href: '#!/bookings', label: 'Back to My Bookings' },
+                    'driver-rides': { href: '#!/driver/rides', label: 'Back to My Rides' },
+                    'admin-rides': { href: '#!/admin/rides', label: 'Back to All Rides' }
+                };
+                $scope.backLink = backTargets[$routeParams.from] || {
+                    href: '#!/rides',
+                    label: 'Back to Find Rides'
+                };
 
                 $scope.loading = true;
                 $scope.error = null;

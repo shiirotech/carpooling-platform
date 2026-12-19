@@ -75,5 +75,6 @@ export const idParamSchema = z.object({
 });
 
 export const RIDE_STATUSES = ['open', 'full', 'departed', 'finished', 'cancelled'] as const;
+export const BOOKING_STATUSES = ['pending', 'accepted', 'rejected', 'cancelled'] as const;
 export const ALL_USER_ROLES = ['Passenger', 'Driver', 'Driver,Passenger', 'Administrator'] as const;
 export const REGISTER_ROLES = ['Passenger', 'Driver', 'Driver,Passenger'] as const;

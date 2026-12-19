@@ -8,7 +8,11 @@ import {
 } from '../controllers/booking.controller.js';
 import { validate } from '../middleware/validate.middleware.js';
 import { idParamSchema } from '../schemas/common.schema.js';
-import { createBookingBodySchema, respondToBookingBodySchema } from '../schemas/booking.schema.js';
+import {
+    readBookingsQuerySchema,
+    createBookingBodySchema,
+    respondToBookingBodySchema
+} from '../schemas/booking.schema.js';
 
 const router = Router();
 
@@ -20,7 +24,13 @@ router.post(
     validate({ body: createBookingBodySchema }),
     createBooking
 );
-router.get('/', authenticateToken, requireRole('Passenger', 'Driver,Passenger'), readAllBookings);
+router.get(
+    '/',
+    authenticateToken,
+    requireRole('Passenger', 'Driver,Passenger'),
+    validate({ query: readBookingsQuerySchema }),
+    readAllBookings
+);
 router.delete(
     '/:id',
     authenticateToken,

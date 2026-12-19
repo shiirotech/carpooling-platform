@@ -114,6 +114,18 @@ describe('Booking API (/api/bookings)', () => {
             expect(passBookings.body[0]).toHaveProperty('driver_name');
             expect(passBookings.body[0]).toHaveProperty('vehicle_plate');
 
+            const pendingOnly = await request(app)
+                .get('/api/bookings?status=pending')
+                .set(authHeader(p1Token));
+            expect(pendingOnly.status).toBe(200);
+            expect(pendingOnly.body).toHaveLength(1);
+            expect(pendingOnly.body[0].status).toBe('pending');
+
+            const badStatus = await request(app)
+                .get('/api/bookings?status=invalid')
+                .set(authHeader(p1Token));
+            expect(badStatus.status).toBe(400);
+
             const ownRideBookings = await request(app)
                 .get('/api/rides/1/bookings')
                 .set(authHeader(d1Token));

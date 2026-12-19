@@ -1,4 +1,18 @@
 import { z } from 'zod';
+import { BOOKING_STATUSES } from './common.schema.js';
+
+const optionalBookingStatusQuery = z.preprocess(
+    (val) => (typeof val === 'string' && val.trim() !== '' ? val.trim() : undefined),
+    z
+        .enum(BOOKING_STATUSES, {
+            error: `Invalid status filter. Allowed values are: ${BOOKING_STATUSES.join(', ')}`
+        })
+        .optional()
+);
+
+export const readBookingsQuerySchema = z.object({
+    status: optionalBookingStatusQuery
+});
 
 export const createBookingBodySchema = z.object({
     ride_id: z
@@ -17,5 +31,6 @@ export const respondToBookingBodySchema = z.object({
     })
 });
 
+export type ReadBookingsQuery = z.infer<typeof readBookingsQuerySchema>;
 export type CreateBookingBody = z.infer<typeof createBookingBodySchema>;
 export type RespondToBookingBody = z.infer<typeof respondToBookingBodySchema>;

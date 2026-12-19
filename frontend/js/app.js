@@ -65,6 +65,11 @@
                     templateUrl: 'views/ride-detail.html',
                     controller: 'RideDetailController'
                 })
+                .when('/bookings', {
+                    templateUrl: 'views/my-bookings.html',
+                    controller: 'BookingsController',
+                    allowedRoles: ['Passenger']
+                })
                 .when('/login', {
                     templateUrl: 'views/login.html',
                     controller: 'AuthController',

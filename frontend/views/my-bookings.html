@@ -1,0 +1,181 @@
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+    <h2 class="h4 mb-0">My Bookings</h2>
+
+    <div class="d-flex align-items-center gap-2">
+        <span class="text-muted small" ng-if="!loading && !error">
+            {{ bookings.length }} booking(s)
+        </span>
+        <label for="bookingStatusFilter" class="form-label mb-0 text-muted small ms-2">Status:</label>
+        <select
+            id="bookingStatusFilter"
+            class="form-select form-select-sm w-auto"
+            ng-model="filters.status"
+            ng-change="onStatusChange()"
+            ng-disabled="loading"
+        >
+            <option value="all">All</option>
+            <option value="pending">Pending</option>
+            <option value="accepted">Accepted</option>
+            <option value="rejected">Rejected</option>
+            <option value="cancelled">Cancelled</option>
+        </select>
+    </div>
+</div>
+
+<div class="alert alert-info" ng-if="loading">Loading your bookings...</div>
+<div class="alert alert-danger" ng-if="!loading && error">{{ error }}</div>
+
+<div class="card shadow-sm" ng-if="!loading && !error && bookings.length === 0 && filters.status === 'all'">
+    <div class="card-body text-center py-4">
+        <p class="text-muted mb-3">You haven't booked any rides yet.</p>
+        <a href="#!/rides" class="btn btn-primary">Find Rides</a>
+    </div>
+</div>
+
+<div class="alert alert-secondary" ng-if="!loading && !error && bookings.length === 0 && filters.status !== 'all'">
+    No bookings with status <strong>{{ filters.status }}</strong>.
+</div>
+
+<!-- Bookings List -->
+<div class="d-flex flex-column gap-3" ng-if="!loading && bookings.length > 0">
+    <div class="card shadow-sm" ng-repeat="booking in bookings track by booking.id">
+        <div class="card-body p-4">
+            <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-3">
+                <div>
+                    <h3 class="h5 mb-1">
+                        <a href="#!/rides/{{ booking.ride_id }}?from=bookings" class="text-decoration-none">
+                            {{ booking.origin }} &rarr; {{ booking.destination }}
+                        </a>
+                    </h3>
+                    <div class="text-muted small">
+                        Booked on {{ booking.created_at | date:'yyyy-MM-dd HH:mm' }}
+                    </div>
+                </div>
+                <div class="d-flex flex-wrap gap-2">
+                    <span class="badge" ng-class="bookingBadgeClass(booking.status)">
+                        Booking: {{ booking.status }}
+                    </span>
+                    <span class="badge" ng-class="rideBadgeClass(booking.ride_status)">
+                        Ride: {{ booking.ride_status }}
+                    </span>
+                </div>
+            </div>
+
+            <div class="row g-3 mb-3">
+                <div class="col-sm-6 col-md-3">
+                    <div class="text-muted small">Departure</div>
+                    <div class="fw-semibold">{{ booking.departure | date:'yyyy-MM-dd HH:mm' }}</div>
+                </div>
+                <div class="col-sm-6 col-md-3">
+                    <div class="text-muted small">Seats &amp; Total</div>
+                    <div class="fw-semibold">
+                        {{ booking.seats }} seat(s) &middot; {{ (booking.seats * booking.price) | number:2 }} PLN
+                    </div>
+                </div>
+                <div class="col-sm-6 col-md-3">
+                    <div class="text-muted small">Driver</div>
+                    <div class="fw-semibold">{{ booking.driver_name }}</div>
+                    <div class="text-muted small">{{ booking.driver_email }}</div>
+                </div>
+                <div class="col-sm-6 col-md-3">
+                    <div class="text-muted small">Vehicle</div>
+                    <div class="fw-semibold">
+                        {{ booking.vehicle_make }} {{ booking.vehicle_model }}
+                    </div>
+                    <div class="text-muted small">{{ booking.vehicle_plate }}</div>
+                </div>
+            </div>
+
+            <!-- Existing Rating Display (if passenger already rated this finished ride) -->
+            <div class="alert alert-light border mb-3 py-2 px-3" ng-if="getMyRating(booking.ride_id)">
+                <div class="d-flex align-items-center gap-2">
+                    <span class="fw-semibold small">Your Rating:</span>
+                    <span class="badge bg-warning text-dark">{{ getMyRating(booking.ride_id).value }} / 5</span>
+                </div>
+                <div class="small mt-1" ng-if="getMyRating(booking.ride_id).comment">
+                    {{ getMyRating(booking.ride_id).comment }}
+                </div>
+            </div>
+
+            <!-- Action Buttons -->
+            <div class="d-flex flex-wrap gap-2">
+                <a href="#!/rides/{{ booking.ride_id }}?from=bookings" class="btn btn-outline-primary btn-sm">
+                    View Ride
+                </a>
+
+                <button
+                    type="button"
+                    class="btn btn-outline-danger btn-sm"
+                    ng-if="canCancel(booking)"
+                    ng-disabled="cancellingId === booking.id"
+                    ng-click="cancelBooking(booking)"
+                >
+                    {{ cancellingId === booking.id ? 'Cancelling...' : 'Cancel Booking' }}
+                </button>
+
+                <button
+                    type="button"
+                    class="btn btn-warning btn-sm"
+                    ng-if="canRate(booking) && ratingRideId !== booking.ride_id"
+                    ng-click="openRatingForm(booking)"
+                >
+                    Rate Driver
+                </button>
+            </div>
+
+            <!-- Inline Rating Form -->
+            <div class="border-top mt-3 pt-3" ng-if="canRate(booking) && ratingRideId === booking.ride_id">
+                <h4 class="h6 mb-3">Rate {{ booking.driver_name }}</h4>
+
+                <div class="alert alert-danger" ng-if="ratingError">{{ ratingError }}</div>
+
+                <form name="ratingForm" ng-submit="submitRating(ratingForm, booking)" novalidate>
+                    <div class="row g-3">
+                        <div class="col-sm-4 col-md-3">
+                            <label for="ratingValue-{{ booking.id }}" class="form-label">Score (1–5)</label>
+                            <select
+                                id="ratingValue-{{ booking.id }}"
+                                name="value"
+                                class="form-select"
+                                ng-model="ratingData.value"
+                                ng-options="opt.value as opt.label for opt in ratingOptions"
+                                required
+                            ></select>
+                        </div>
+                        <div class="col-sm-8 col-md-9">
+                            <label for="ratingComment-{{ booking.id }}" class="form-label">
+                                Comment <span class="text-muted small">(optional)</span>
+                            </label>
+                            <textarea
+                                id="ratingComment-{{ booking.id }}"
+                                name="comment"
+                                class="form-control"
+                                rows="2"
+                                maxlength="500"
+                                placeholder="Share your experience with this driver..."
+                                ng-model="ratingData.comment"
+                            ></textarea>
+                            <div class="form-text text-end">
+                                {{ (ratingData.comment || '').length }} / 500
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="mt-3 d-flex gap-2">
+                        <button type="submit" class="btn btn-primary btn-sm" ng-disabled="submittingRating">
+                            {{ submittingRating ? 'Submitting...' : 'Submit Rating' }}
+                        </button>
+                        <button
+                            type="button"
+                            class="btn btn-outline-secondary btn-sm"
+                            ng-click="closeRatingForm()"
+                            ng-disabled="submittingRating"
+                        >
+                            Cancel
+                        </button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+</div>

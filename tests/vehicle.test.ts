@@ -104,6 +104,12 @@ describe('Vehicle API (/api/vehicles)', () => {
                 .set(authHeader(token))
                 .send({ make: '   ', model: '', plate_number: 'X', seats: 4 });
             expect(missingFields.status).toBe(400);
+
+            const invalidPlate = await request(app)
+                .post('/api/vehicles')
+                .set(authHeader(token))
+                .send({ make: 'Toyota', model: 'Yaris', plate_number: 'WAW@123!', seats: 4 });
+            expect(invalidPlate.status).toBe(400);
         });
     });
 

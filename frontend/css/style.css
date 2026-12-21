@@ -10,3 +10,7 @@ body {
 .navbar .nav-link {
     cursor: pointer;
 }
+
+input.text-uppercase::placeholder {
+    text-transform: none;
+}

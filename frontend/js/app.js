@@ -70,6 +70,11 @@
                     controller: 'BookingsController',
                     allowedRoles: ['Passenger']
                 })
+                .when('/vehicles', {
+                    templateUrl: 'views/vehicles.html',
+                    controller: 'VehiclesController',
+                    allowedRoles: ['Driver']
+                })
                 .when('/login', {
                     templateUrl: 'views/login.html',
                     controller: 'AuthController',
@@ -216,6 +221,66 @@
             restrict: 'A',
             require: 'ngModel',
             link: function (_scope, element, _attrs, ngModelCtrl) {
+                var hasSelection = false;
+
+                element.on('select', function () {
+                    hasSelection = true;
+                });
+
+                element.on('mousedown blur', function () {
+                    hasSelection = false;
+                });
+
+                element.on('keydown', function (event) {
+                    if (event.ctrlKey || event.metaKey || event.altKey) {
+                        if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'a') {
+                            hasSelection = true;
+                        }
+                        return;
+                    }
+                    if (ALLOWED_CONTROL_KEYS.indexOf(event.key) !== -1) {
+                        hasSelection = false;
+                        return;
+                    }
+                    if (/^[0-9]$/.test(event.key)) {
+                        var currentVal = element[0].value;
+                        if (event.key === '0' && (currentVal === '' || hasSelection)) {
+                            event.preventDefault();
+                            return;
+                        }
+                        if (!hasSelection && currentVal.length >= 2) {
+                            event.preventDefault();
+                            return;
+                        }
+                        hasSelection = false;
+                        return;
+                    }
+                    event.preventDefault();
+                });
+
+                // Sanitize pasted values before AngularJS min/max validators run (prevents warning flicker)
+                ngModelCtrl.$parsers.unshift(function (viewValue) {
+                    if (viewValue === undefined || viewValue === null || viewValue === '') {
+                        return viewValue;
+                    }
+                    var str = String(viewValue);
+                    var cleaned = str.replace(/\D/g, '').replace(/^0+/, '').slice(0, 2);
+                    if (cleaned !== str) {
+                        element[0].value = cleaned;
+                        ngModelCtrl.$viewValue = cleaned;
+                    }
+                    return cleaned;
+                });
+            }
+        };
+    });
+
+    // Restrict license plate inputs to letters, digits, spaces, and hyphens
+    app.directive('plateInput', function () {
+        return {
+            restrict: 'A',
+            require: 'ngModel',
+            link: function (_scope, element, _attrs, ngModelCtrl) {
                 element.on('keydown', function (event) {
                     if (event.ctrlKey || event.metaKey || event.altKey) {
                         return;
@@ -223,29 +288,31 @@
                     if (ALLOWED_CONTROL_KEYS.indexOf(event.key) !== -1) {
                         return;
                     }
-                    if (/^[0-9]$/.test(event.key)) {
-                        if (event.key === '0' && element[0].value === '') {
-                            event.preventDefault();
-                        }
+                    if (/^[A-Za-z0-9 -]$/.test(event.key)) {
                         return;
                     }
                     event.preventDefault();
                 });
 
-                element.on('input', function () {
-                    var raw = element[0].value;
-                    if (!raw) {
-                        return;
+                ngModelCtrl.$parsers.unshift(function (viewValue) {
+                    if (typeof viewValue !== 'string') {
+                        return viewValue;
                     }
-                    var cleaned = raw.replace(/\D/g, '').replace(/^0+/, '').slice(0, 2);
-                    if (cleaned !== raw) {
+                    var cleaned = viewValue.replace(/[^A-Za-z0-9 -]/g, '');
+                    if (cleaned !== viewValue) {
                         element[0].value = cleaned;
-                        _scope.$applyAsync(function () {
-                            ngModelCtrl.$setViewValue(cleaned);
-                        });
+                        ngModelCtrl.$viewValue = cleaned;
                     }
+                    return cleaned;
                 });
             }
+        };
+    });
+
+    // Format singular/plural nouns cleanly based on count (for example, "1 seat" vs "3 seats")
+    app.filter('pluralize', function () {
+        return function (count, singular, plural) {
+            return count === 1 ? singular : (plural || singular + 's');
         };
     });
 })();

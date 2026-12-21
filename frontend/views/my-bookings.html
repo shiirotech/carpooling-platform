@@ -3,7 +3,7 @@
 
     <div class="d-flex align-items-center gap-2">
         <span class="text-muted small" ng-if="!loading && !error">
-            {{ bookings.length }} booking(s)
+            {{ bookings.length }} {{ bookings.length | pluralize:'booking' }}
         </span>
         <label for="bookingStatusFilter" class="form-label mb-0 text-muted small ms-2">Status:</label>
         <select
@@ -69,7 +69,7 @@
                 <div class="col-sm-6 col-md-3">
                     <div class="text-muted small">Seats &amp; Total</div>
                     <div class="fw-semibold">
-                        {{ booking.seats }} seat(s) &middot; {{ (booking.seats * booking.price) | number:2 }} PLN
+                        {{ booking.seats }} {{ booking.seats | pluralize:'seat' }} &middot; {{ (booking.seats * booking.price) | number:2 }} PLN
                     </div>
                 </div>
                 <div class="col-sm-6 col-md-3">

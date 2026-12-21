@@ -46,7 +46,7 @@
                             <div class="text-muted small">Driver Rating</div>
                             <div class="fw-semibold" ng-if="ride.driver_avg_rating !== null">
                                 {{ ride.driver_avg_rating }} / 5
-                                <span class="text-muted fw-normal">({{ ratingsSummary.total_ratings }} review(s))</span>
+                                <span class="text-muted fw-normal">({{ ratingsSummary.total_ratings }} {{ ratingsSummary.total_ratings | pluralize:'review' }})</span>
                             </div>
                             <div class="text-muted" ng-if="ride.driver_avg_rating === null">
                                 No ratings yet
@@ -115,12 +115,12 @@
                                     ng-model="bookingData.seats"
                                     required
                                 >
-                                <div class="form-text">Up to {{ ride.free_seats }} seat(s) available.</div>
+                                <div class="form-text">Up to {{ ride.free_seats }} {{ ride.free_seats | pluralize:'seat' }} available.</div>
                                 <div class="invalid-feedback" ng-if="bookingForm.seats.$error.required">
                                     Please enter the number of seats.
                                 </div>
                                 <div class="invalid-feedback" ng-if="bookingForm.seats.$error.max || bookingData.seats > ride.free_seats">
-                                    Cannot exceed {{ ride.free_seats }} available seat(s).
+                                    Cannot exceed {{ ride.free_seats }} available {{ ride.free_seats | pluralize:'seat' }}.
                                 </div>
                             </div>
 

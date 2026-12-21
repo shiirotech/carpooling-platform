@@ -16,7 +16,8 @@ export const createVehicleBodySchema = z.object({
         .trim()
         .toUpperCase()
         .min(2, 'Plate number must be at least 2 characters')
-        .max(20, 'Plate number must be at most 20 characters'),
+        .max(20, 'Plate number must be at most 20 characters')
+        .regex(/^[A-Z0-9 -]+$/, 'Plate number can only contain letters, numbers, spaces, and hyphens'),
     seats: z
         .number({ error: 'Seats must be an integer' })
         .int('Seats must be an integer')
@@ -44,6 +45,7 @@ export const updateVehicleBodySchema = z
             .toUpperCase()
             .min(2, 'Plate number must be at least 2 characters')
             .max(20, 'Plate number must be at most 20 characters')
+            .regex(/^[A-Z0-9 -]+$/, 'Plate number can only contain letters, numbers, spaces, and hyphens')
             .optional(),
         seats: z
             .number({ error: 'Seats must be an integer' })
